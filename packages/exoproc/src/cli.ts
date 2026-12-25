@@ -22,7 +22,7 @@ import {
 import { runDoctor } from './doctor/index.js';
 import pkg from '../package.json' with { type: 'json' };
 
-const VERSION = pkg.version || '0.7.0';
+const VERSION = pkg.version;
 
 async function promptSelectClients(
   clients: typeof SUPPORTED_CLIENTS,

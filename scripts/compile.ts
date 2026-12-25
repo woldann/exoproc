@@ -27,13 +27,9 @@ async function main() {
   const { target, outfile } = parseArgs();
 
   const pkgJsonPath = join(EXOPROC_DIR, 'package.json');
-  let version = '0.8.0';
-  if (existsSync(pkgJsonPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
-      if (pkg.version) version = pkg.version;
-    } catch {}
-  }
+  const { version } = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+    version: string;
+  };
 
   const isWindowsHost = process.platform === 'win32';
   const defaultName =
