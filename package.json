@@ -7,8 +7,7 @@
   "workspaces": [
     "packages/*",
     "packages/capstone/*",
-    "packages/win32/*",
-    "packages/java/*"
+    "packages/win32/*"
   ],
   "keywords": [
     "exoproc",
@@ -26,23 +25,23 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git"
+    "url": "git+https://github.com/woldann/exoproc.git"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   },
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "build": "bun run scripts/build.ts",
     "build:clean": "bun run clean && bun run build",
     "build:standalone": "STANDALONE_BUNDLE=1 bun run scripts/build.ts",
     "clean": "find . -name dist -type d -not -path '*/node_modules/*' -exec rm -rf {} + 2>/dev/null; rm -rf dist-tests tests/dist release-assets; rm -f exoproc.js exoproc.tar.gz *.tgz *.exe; find . -name '*.tsbuildinfo' -not -path '*/node_modules/*' -delete 2>/dev/null; true",
     "deps": "bun -e \"import { downloadAllWorkspaceDeps } from 'exoproc-utils'; await downloadAllWorkspaceDeps(process.cwd());\"",
-    "mcp": "bun run packages/exoproc-mcp/dist/index.js",
+    "mcp": "bun run packages/exoproc/dist/mcp/index.js",
     "compile": "bun run scripts/compile.ts",
     "exoproc": "bun run packages/exoproc/dist/cli.js",
     "setup": "bun run packages/exoproc/dist/cli.js setup",
@@ -52,10 +51,11 @@
     "lint:fix": "bun fmt",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
-    "test": "bun test tests/utils/ tests/exoproc/ tests/njava/compiler.test.ts tests/njava/remapper.test.ts",
+    "test": "bun test tests/utils/ tests/exoproc/ tests/plugin-sdk/",
     "bump": "bun run scripts/bump-changed.ts",
     "bump:changed": "bun run scripts/bump-changed.ts",
-    "release": "bun run build && changeset publish --no-git-tag",
+    "release": "bun run build && bun run scripts/compile.ts",
+    "release:npm": "bun run build && changeset publish --no-git-tag",
     "prepare": "husky",
     "postinstall": "bun run deps"
   },

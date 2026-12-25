@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Kernel32Impl } from './win/kernel32.js';
 import {
   MAX_WAIT_SLOTS,
@@ -105,24 +108,48 @@ function handleWorkerMessage(runtime: WaiterRuntime, e: MessageEvent): void {
   entry.resolve(outcome);
 }
 
-let runtimePromise: Promise<WaiterRuntime> | undefined;
+let runtimePromise: Promise<WaiterRuntime | null> | undefined;
+
+function resolveWaiterWorkerUrl(): string | null {
+  const ext = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+  try {
+    const siblingUrl = new URL(`./waiter-worker${ext}`, import.meta.url);
+    if (siblingUrl.protocol === 'file:') {
+      const siblingPath = fileURLToPath(siblingUrl);
+      if (existsSync(siblingPath)) {
+        return siblingUrl.href;
+      }
+    }
+  } catch {}
+
+  const fallbacks = [
+    join(process.cwd(), 'packages', 'xffi', 'dist', 'waiter-worker.js'),
+    join(process.cwd(), 'packages', 'xffi', 'src', 'waiter-worker.ts'),
+  ];
+  for (const candidate of fallbacks) {
+    if (existsSync(candidate)) {
+      return pathToFileURL(candidate).href;
+    }
+  }
+  return null;
+}
 
 /**
  * Lazily creates the shared table and spawns the worker, resolving once the
  * worker has actually entered its wait loop.
  *
- * The wake event is `SetEvent`d *before* the worker is spawned, so its very
- * first `WaitForMultipleObjects` call returns immediately (Win32 events
- * retain their signaled state until a wait consumes it -- there's no window
- * where this signal could be "missed" by starting the worker slightly late).
- * The worker's very first loop iteration -- having thus been kicked
- * immediately -- reports readiness back over the same message channel used
- * for real signals, which doubles as proof its `dlopen`-bound
- * `WaitForMultipleObjects` binding actually works, not just that message
- * passing does.
+ * Returns `null` if the standalone worker script cannot be resolved or fails
+ * to initialize (e.g. inside a single-file bundle without sidecar workers),
+ * letting `waitAsync` cleanly fall back to `waitAsyncPolling` instead of hanging.
  */
-function ensureStarted(): Promise<WaiterRuntime> {
+function ensureStarted(): Promise<WaiterRuntime | null> {
   if (runtimePromise) return runtimePromise;
+
+  const workerUrl = resolveWaiterWorkerUrl();
+  if (!workerUrl) {
+    runtimePromise = Promise.resolve(null);
+    return runtimePromise;
+  }
 
   const sab = new SharedArrayBuffer(WAITER_SAB_BYTES);
   const table = createWaiterTable(sab);
@@ -134,23 +161,36 @@ function ensureStarted(): Promise<WaiterRuntime> {
   table.deadline[WAKE_SLOT] = NO_DEADLINE;
   Kernel32Impl.SetEvent(wakeHandle);
 
-  // `waiter-worker.ts` is bundled as its own standalone entry point (see
-  // scripts/build.ts), so it exists as a sibling `.js` file next to whatever
-  // this module itself was loaded as when running from `dist/` -- and as a
-  // sibling `.ts` file when running live from `src/` (tests). Match whichever
-  // extension this module was loaded with.
-  const ext = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
-  const w = new Worker(new URL(`./waiter-worker${ext}`, import.meta.url).href);
+  let w: Worker;
+  try {
+    w = new Worker(workerUrl);
+  } catch {
+    Kernel32Impl.CloseHandle(wakeHandle);
+    runtimePromise = Promise.resolve(null);
+    return runtimePromise;
+  }
   (w as any).unref?.();
 
   const runtime: WaiterRuntime = { table, wakeHandle, pending };
 
-  runtimePromise = new Promise<WaiterRuntime>((resolveReady) => {
+  runtimePromise = new Promise<WaiterRuntime | null>((resolveReady) => {
+    let settled = false;
     w.onmessage = (e: MessageEvent) => {
       if ((e.data as { type?: string }).type === 'ready') {
+        settled = true;
         w.onmessage = (msg: MessageEvent) => handleWorkerMessage(runtime, msg);
         resolveReady(runtime);
         return;
+      }
+    };
+    w.onerror = () => {
+      if (!settled) {
+        settled = true;
+        try {
+          w.terminate();
+        } catch {}
+        Kernel32Impl.CloseHandle(wakeHandle);
+        resolveReady(null);
       }
     };
   });
@@ -193,7 +233,11 @@ export async function waitAsync(
   handle: bigint,
   timeoutMs: number,
 ): Promise<WaitOutcome> {
-  const { table, wakeHandle, pending } = await ensureStarted();
+  const runtime = await ensureStarted();
+  if (!runtime) {
+    return waitAsyncPolling(handle, timeoutMs);
+  }
+  const { table, wakeHandle, pending } = runtime;
 
   acquireWaiterLock(table.lock);
   const slot = findFreeSlot(table);

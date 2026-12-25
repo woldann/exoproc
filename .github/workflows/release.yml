@@ -22,12 +22,11 @@ concurrency:
 
 permissions:
   contents: write
-  pull-requests: write
   packages: write
 
 jobs:
   check:
-    name: Fast Version Check
+    name: Version Check
     runs-on: ubuntu-latest
     outputs:
       should_release_aot: ${{ steps.check.outputs.should_release_aot }}
@@ -62,48 +61,28 @@ jobs:
             }
           }
 
-          const isDispatch = process.env.EVENT_NAME === 'workflow_dispatch';
-          const dispatchAot = process.env.DISPATCH_AOT !== 'false';
-          const dispatchNpm = process.env.DISPATCH_NPM !== 'false';
-
-          let exoprocVer = '';
-          try {
-            exoprocVer = JSON.parse(fs.readFileSync('packages/exoproc/package.json', 'utf8')).version || '';
-          } catch {}
-          if (!exoprocVer) {
-            try {
-              exoprocVer = JSON.parse(fs.readFileSync('package.json', 'utf8')).version || '';
-            } catch {}
-          }
-
-          let prevExoprocVer = '';
-          let anyPkgChanged = false;
+          const ver = JSON.parse(fs.readFileSync('packages/exoproc/package.json', 'utf8')).version || '';
+          let prevVer = '';
+          let anyLibChanged = false;
 
           if (beforeSha) {
             try {
-              const prevContent = execSync(`git show ${beforeSha}:packages/exoproc/package.json 2>/dev/null`, { encoding: 'utf8' });
-              prevExoprocVer = JSON.parse(prevContent).version || '';
+              prevVer = JSON.parse(execSync(`git show ${beforeSha}:packages/exoproc/package.json 2>/dev/null`, { encoding: 'utf8' })).version || '';
             } catch {}
-            if (!prevExoprocVer) {
-              try {
-                const prevContent = execSync(`git show ${beforeSha}:package.json 2>/dev/null`, { encoding: 'utf8' });
-                prevExoprocVer = JSON.parse(prevContent).version || '';
-              } catch {}
-            }
 
             try {
               const diffFiles = execSync(`git diff --name-only ${beforeSha} HEAD`, { encoding: 'utf8' })
                 .split('\n')
                 .map(f => f.trim())
-                .filter(Boolean);
-              const changedPkgJsons = diffFiles.filter(f => f.endsWith('package.json'));
-              for (const f of changedPkgJsons) {
+                .filter(f => f.startsWith('packages/') && f.endsWith('package.json'));
+              for (const f of diffFiles) {
                 try {
-                  const cur = JSON.parse(fs.readFileSync(f, 'utf8')).version;
-                  const prev = JSON.parse(execSync(`git show ${beforeSha}:${f} 2>/dev/null`, { encoding: 'utf8' })).version;
-                  if (cur && prev && cur !== prev) {
-                    console.log(`Package version change detected in ${f}: ${prev} -> ${cur}`);
-                    anyPkgChanged = true;
+                  const curPkg = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  if (curPkg.private) continue;
+                  const prevPkg = JSON.parse(execSync(`git show ${beforeSha}:${f} 2>/dev/null`, { encoding: 'utf8' }));
+                  if (curPkg.version && prevPkg.version && curPkg.version !== prevPkg.version) {
+                    console.log(`Library version change detected in ${f}: ${prevPkg.version} -> ${curPkg.version}`);
+                    anyLibChanged = true;
                     break;
                   }
                 } catch {}
@@ -111,32 +90,25 @@ jobs:
             } catch {}
           }
 
-          const aotChanged = Boolean(exoprocVer && prevExoprocVer && exoprocVer !== prevExoprocVer);
-          if (aotChanged) {
-            anyPkgChanged = true;
-          }
+          const isDispatch = process.env.EVENT_NAME === 'workflow_dispatch';
+          const aotChanged = Boolean(ver && prevVer && ver !== prevVer);
+          const shouldReleaseAot = isDispatch ? process.env.DISPATCH_AOT !== 'false' : aotChanged;
+          const shouldReleaseNpm = isDispatch ? process.env.DISPATCH_NPM !== 'false' : anyLibChanged;
 
-          const shouldReleaseAot = isDispatch ? dispatchAot : aotChanged;
-          const shouldReleaseNpm = isDispatch ? dispatchNpm : anyPkgChanged;
-
-          console.log(`Current Exoproc version: ${exoprocVer}`);
-          console.log(`Previous Exoproc version: ${prevExoprocVer || 'none'}`);
-          console.log(`AOT version changed: ${aotChanged}`);
-          console.log(`Any package version changed: ${anyPkgChanged}`);
+          console.log(`Exoproc version: ${ver} (prev: ${prevVer || 'none'})`);
           console.log(`should_release_aot: ${shouldReleaseAot}`);
           console.log(`should_release_npm: ${shouldReleaseNpm}`);
 
-          const outputFile = process.env.GITHUB_OUTPUT;
-          if (outputFile) {
-            fs.appendFileSync(outputFile, `should_release_aot=${shouldReleaseAot}\n`);
-            fs.appendFileSync(outputFile, `should_release_npm=${shouldReleaseNpm}\n`);
-            fs.appendFileSync(outputFile, `version=${exoprocVer}\n`);
-            fs.appendFileSync(outputFile, `tag=v${exoprocVer}\n`);
+          if (process.env.GITHUB_OUTPUT) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_release_aot=${shouldReleaseAot}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_release_npm=${shouldReleaseNpm}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${ver}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=v${ver}\n`);
           }
           EOF
 
   release-npm:
-    name: Publish Packages to NPM (Linux)
+    name: Publish Packages to npm (Linux)
     needs: check
     if: needs.check.outputs.should_release_npm == 'true'
     runs-on: ubuntu-latest
@@ -148,20 +120,19 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.4'
+          bun-version: '1.5.0'
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Configure npm registry auth for npmjs
+      - name: Configure npm registry auth
         shell: bash
-        run: |
-          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc
+        run: echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Build and publish packages to npm
-        run: bun run release
+        run: bun run release:npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -176,20 +147,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun (Canary)
+      - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: canary
+          bun-version: '1.5.0'
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build all packages
         run: bun run build
 
       - name: Compile Native Windows x64 AOT Executable
+        run: bun run scripts/compile.ts --outfile=release-assets/exoproc.exe
+
+      - name: Smoke-test AOT Executable
+        shell: bash
         run: |
-          bun run scripts/compile.ts --outfile=release-assets/exoproc.exe
+          ./release-assets/exoproc.exe --version
+          ./release-assets/exoproc.exe --help
+          ./release-assets/exoproc.exe plugin catalog
 
       - name: Create GitHub Release and Upload AOT Executable
         shell: bash
@@ -202,7 +179,7 @@ jobs:
             gh release create "$TAG" \
               release-assets/exoproc.exe \
               --title "v$VER" \
-              --notes "Exoproc v$VER native Windows x64 Ahead-Of-Time (AOT) release."
+              --notes "Exoproc v$VER native Windows x64 Ahead-Of-Time (AOT) binary release — 20 core reverse engineering MCP tools + dynamic plugin system."
           else
             gh release upload "$TAG" \
               release-assets/exoproc.exe \

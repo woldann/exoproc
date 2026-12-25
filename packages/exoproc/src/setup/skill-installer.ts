@@ -1,102 +1,114 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const BUNDLED_SKILL_NAMES = ['exoproc'] as const;
+
+export type BundledSkillName = (typeof BUNDLED_SKILL_NAMES)[number];
 
 export const DEFAULT_SKILL_CONTENT = `---
 name: exoproc
 description: >-
-  Native Windows x64 reverse engineering, thread hijacking (nthread), function redirection (minhook 5-byte detour), memory inspection, live Win32 code execution, remote desktop inspection, and JVM analysis via the Exoproc MCP Server.
+  Native Windows x64 reverse engineering (nthread, minhook, memory manipulation, TinyCC JIT, desktop inspection) and dynamic plugin host via the Exoproc MCP Server.
 ---
 
 # Exoproc MCP Server Guide
 
-Exoproc is a dedicated **Model Context Protocol (MCP)** server for native Windows x64 reverse engineering, thread hijacking (\`nthread\`), function redirection (\`minhook\`), live process instrumentation, and remote desktop inspection.
+Exoproc is a single-binary Bun AOT MCP host exposing **20 core native Windows x64 reverse engineering tools**, plus additional tools and skills registered dynamically by installed plugins (\`exoproc plugin\`).
 
-> **Important Rule for AI Agents:** When asked to automate, inspect, or instrument a live process (e.g., typing into Notepad, reading/writing memory, calling Win32 APIs, or hooking functions), **use the Exoproc MCP tools directly**. Do **not** search the workspace repository source code unless explicitly asked to modify Exoproc itself.
+> **Important Rule for AI Agents:** When asked to interact with a live Windows process (or a domain exposed by an installed plugin), **use the Exoproc MCP tools directly**. Do not browse the Exoproc repository unless asked to modify Exoproc itself.
 
----
+## Core Native Windows x64 RE Workflow (20 Tools)
+1. \`list_processes\` / \`list_windows\` — find target PID.
+2. \`open_accessor({ pid })\` — open the single active session.
+3. Use \`execute_code\`, \`execute_local_code\`, \`read_memory\`, \`write_memory\`, \`scan_pattern\`, \`allocate_memory\`, \`minhook_install\`, \`minhook_remove\`, \`list_hooks\`, \`nthread_call\`, \`compile_c\`, \`compile_shellcode\`, \`disassemble\`, \`take_screenshot\`.
+4. Clean exit: \`close_accessor({})\`.
 
-## 1. Single Active Accessor Session Lifecycle (Mandatory Workflow)
-
-The MCP server maintains **at most ONE active accessor session** at any time.
-
-### The Required 3-Step Lifecycle:
-\`\`\`
-1. list_processes / list_windows  --> Find target PID
-2. open_accessor({ pid })          --> Opens the single active session (returns sessionId)
-3. execute_code / read_memory / ...--> Operates on the active session
-4. close_accessor({})              --> Restores target thread execution and closes session
-\`\`\`
-
-- **\`open_accessor({ pid: number })\` is mandatory:** \`execute_code\` and memory tools will NOT automatically open an accessor for you. You must explicitly open the session first.
-- **Single active session:** Only 1 process can be attached at a time. If you attempt to call \`open_accessor\` while a session is already active, it will return an error instructing you to call \`close_accessor\` first.
-- **Convenience in subsequent calls:** Once \`open_accessor\` is called, tools like \`execute_code({ code: ... })\`, \`read_memory(...)\`, \`write_memory(...)\`, etc. automatically operate on the currently active session — you do not even need to pass \`session\` on every call.
-- **Clean exit:** Always call \`close_accessor({})\` when you are done with your task.
-
----
-
-## 2. C-Style Win32 Code Execution (\`execute_code\` & \`execute_local_code\`)
-
-Inside \`execute_code\`, write real Win32 C code as if \`<windows.h>\` were already included at the top:
-
-### Pre-Included Globally in Scope:
-1. **All Win32 \`#define\` Constants:**
-   - Window messages: \`WM_SETTEXT\`, \`WM_GETTEXT\`, \`WM_CHAR\`, \`WM_KEYDOWN\`, \`WM_KEYUP\`, \`WM_COMMAND\`, \`WM_CLOSE\`, etc.
-   - Edit & Button messages: \`EM_SETSEL\`, \`EM_REPLACESEL\`, \`EM_GETSEL\`, \`BM_CLICK\`, etc.
-   - Virtual keys: \`VK_RETURN\`, \`VK_ESCAPE\`, \`VK_SPACE\`, \`VK_BACK\`, \`VK_TAB\`, etc.
-2. **All Win32 Structs:**
-   - \`RECT\`, \`POINT\`, \`SIZE\`, \`MSG\`, \`WNDCLASSEXW\`, \`MEMORY_BASIC_INFORMATION\`, etc.
-3. **C-Style Types & Buffer Out-Parameters:**
-   - **\`WCHAR(256)\`** / **\`new WCHAR(256)\`**: Wide string buffer (UTF-16LE) with \`.text\`.
-   - **\`CHAR(256)\`** / **\`new CHAR(256)\`**: ANSI string buffer (UTF-8) with \`.text\`.
-   - **Scalar Out-Parameters:** \`DWORD()\`, \`INT()\`, \`UINT()\`, \`BOOL()\`, \`HWND()\`. Read via \`.value\` or \`+val\`.
-4. **All Win32 API Functions:**
-   - \`SendMessage\`, \`PostMessage\`, \`FindWindow\`, \`FindWindowEx\`, \`GetWindowRect\`, \`SetWindowText\`, \`GetWindowText\`, \`VirtualAlloc\`, \`VirtualProtect\`, \`VirtualFree\`, \`malloc\`, \`free\`, etc.
-
----
-
-## 3. MCP Tool Catalog
-
-- **\`list_processes\`**: Discover running processes.
-- **\`spawn_process\`**: Launch an executable application.
-- **\`open_accessor\`**: Attach to a target process and start active session.
-- **\`close_accessor\`**: Detach and close active session.
-- **\`execute_code\`**: Run C-style Win32 code inside the attached target.
-- **\`execute_local_code\`**: Run C-style Win32 code locally in the runner.
-- **\`read_memory\`**: Read memory bytes (returns hex, ascii, u32, u64).
-- **\`write_memory\`**: Write hex bytes to target memory.
-- **\`scan_pattern\`**: AOB pattern search with \`?\` wildcards.
-- **\`allocate_memory\`**: Allocate virtual memory inside target.
-- **\`minhook_install\`**: Install 5-byte relative JMP trampoline detour hook.
-- **\`minhook_remove\`**: Remove minhook and restore original function prologue.
-- **\`list_hooks\`**: List active hooks.
-- **\`nthread_call\`**: Call function via thread context redirection without CreateRemoteThread.
-- **\`compile_c\` / \`compile_shellcode\`**: Compile C code into standalone x86_64 machine code / shellcode.
-- **\`disassemble\`**: Disassemble machine code bytes into assembly instructions.
-- **\`list_windows\`**: Enumerate visible desktop windows and child edit controls.
-- **\`take_screenshot\`**: Capture PNG screenshot of desktop or window.
-- **\`jvm_inspect_jar\`**: Inspect JAR archive classes and packages.
+## Plugins
+Run \`exoproc plugin install <source>\` to install a plugin from a GitHub spec, tarball URL, or local directory, and \`exoproc setup --skill-only\` to sync plugin skills to your AI agent.
 `;
 
-export function getSkillContent(): string {
-  // Try loading from repo skill if present
+export interface DiscoveredSkill {
+  name: string;
+  content: string;
+  sourcePath: string;
+}
+
+/**
+ * Scans plugin `skillsDir` folders for `<skillName>/SKILL.md` files so
+ * `exoproc setup` installs both the core `exoproc` skill and every active
+ * plugin's skills into Antigravity, Claude Code, Cursor, Windsurf, etc.
+ */
+export function discoverPluginSkills(skillDirs: string[]): DiscoveredSkill[] {
+  const seen = new Set<string>();
+  const skills: DiscoveredSkill[] = [];
+  for (const dir of skillDirs) {
+    if (!dir || !existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const skillFile = join(dir, entry.name, 'SKILL.md');
+      if (!existsSync(skillFile) || seen.has(entry.name)) continue;
+      const content = readFileSync(skillFile, 'utf8');
+      seen.add(entry.name);
+      skills.push({ name: entry.name, content, sourcePath: skillFile });
+    }
+  }
+  return skills;
+}
+
+export function getSkillContent(skillName = 'exoproc'): string | null {
+  const safeName = skillName.trim() || 'exoproc';
+  const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
-    join(process.cwd(), '.agents', 'skills', 'exoproc', 'SKILL.md'),
-    join(process.cwd(), '..', '..', '.agents', 'skills', 'exoproc', 'SKILL.md'),
+    join(process.cwd(), '.agents', 'skills', safeName, 'SKILL.md'),
+    join(process.cwd(), '..', '..', '.agents', 'skills', safeName, 'SKILL.md'),
+    join(
+      here,
+      '..',
+      '..',
+      '..',
+      '..',
+      '.agents',
+      'skills',
+      safeName,
+      'SKILL.md',
+    ),
   ];
   for (const c of candidates) {
     if (existsSync(c)) {
-      try {
-        return readFileSync(c, 'utf8');
-      } catch {}
+      return readFileSync(c, 'utf8');
     }
   }
-  return DEFAULT_SKILL_CONTENT;
+  return safeName === 'exoproc' ? DEFAULT_SKILL_CONTENT : null;
 }
 
-export function installSkills(paths: string[], dryRun = false): string[] {
-  const content = getSkillContent();
+function inferSkillNameFromPath(targetPath: string): string {
+  const base = basename(targetPath).toLowerCase();
+  if (base === 'skill.md') {
+    return basename(dirname(targetPath));
+  }
+  const stem = base.replace(/\.(md|mdc)$/i, '');
+  return stem || 'exoproc';
+}
+
+export function installSkills(
+  paths: string[],
+  dryRun = false,
+  extraPluginSkills: DiscoveredSkill[] = [],
+): string[] {
+  const cache = new Map<string, string | null>();
   const installed: string[] = [];
-  for (const targetPath of paths) {
+  const writtenTargets = new Set<string>();
+
+  const writeSkill = (targetPath: string, content: string) => {
+    if (writtenTargets.has(targetPath)) return;
+    writtenTargets.add(targetPath);
     try {
       if (!dryRun) {
         const dir = dirname(targetPath);
@@ -108,6 +120,27 @@ export function installSkills(paths: string[], dryRun = false): string[] {
       installed.push(targetPath);
     } catch (err) {
       console.error(`Failed to install skill to ${targetPath}:`, err);
+    }
+  };
+
+  for (const targetPath of paths) {
+    const skillName = inferSkillNameFromPath(targetPath);
+    if (!cache.has(skillName)) {
+      cache.set(skillName, getSkillContent(skillName));
+    }
+    const content = cache.get(skillName);
+    if (content) writeSkill(targetPath, content);
+
+    // For `<skillsRoot>/<skillName>/SKILL.md` layouts (Antigravity, Claude Code,
+    // Codex, etc.), place each active plugin's `<pluginSkill>/SKILL.md` right beside it.
+    if (
+      extraPluginSkills.length > 0 &&
+      basename(targetPath).toLowerCase() === 'skill.md'
+    ) {
+      const skillsRoot = dirname(dirname(targetPath));
+      for (const ps of extraPluginSkills) {
+        writeSkill(join(skillsRoot, ps.name, 'SKILL.md'), ps.content);
+      }
     }
   }
   return installed;

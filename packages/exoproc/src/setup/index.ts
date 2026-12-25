@@ -4,10 +4,16 @@ import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { SUPPORTED_CLIENTS } from './clients.js';
 import { updateClientConfig, isClientConfigured } from './config-writer.js';
-import { installSkills } from './skill-installer.js';
-import pkg from '../../package.json' with { type: 'json' };
-
-const VERSION = pkg.version || '0.7.0';
+import {
+  loadConfiguredPlugins,
+  resolveConfiguredPlugins,
+  resolvePluginPackageDir,
+} from 'exoproc-plugin-sdk';
+import {
+  discoverPluginSkills,
+  installSkills,
+  type DiscoveredSkill,
+} from './skill-installer.js';
 import type {
   ClientConfigStatus,
   SetupContext,
@@ -19,6 +25,27 @@ export * from './types.js';
 export * from './clients.js';
 export * from './config-writer.js';
 export * from './skill-installer.js';
+
+/**
+ * Returns true when running as a standalone compiled AOT executable
+ * (`exoproc.exe` / `exoproc`) rather than from source via `bun`.
+ */
+export function isAotBinary(): boolean {
+  if (
+    typeof (globalThis as { EXOPROC_AOT?: unknown }).EXOPROC_AOT !== 'undefined'
+  ) {
+    return Boolean((globalThis as { EXOPROC_AOT?: unknown }).EXOPROC_AOT);
+  }
+  const execBase = process.execPath
+    ? basename(process.execPath).toLowerCase()
+    : '';
+  return (
+    execBase.startsWith('exoproc') &&
+    !execBase.endsWith('.js') &&
+    !execBase.endsWith('.mjs') &&
+    !execBase.endsWith('.ts')
+  );
+}
 
 function resolveBunCommand(
   home: string,
@@ -41,17 +68,11 @@ function resolveBunCommand(
     return defaultBun;
   }
 
-  try {
-    const check = spawnSync('bun', ['--version'], {
-      stdio: 'ignore',
-      timeout: 3000,
-    });
-    if (check.status === 0) {
-      return 'bun';
-    }
-  } catch {}
-
-  return null;
+  const check = spawnSync('bun', ['--version'], {
+    stdio: 'ignore',
+    timeout: 3000,
+  });
+  return check.status === 0 ? 'bun' : null;
 }
 
 export function createSetupContext(options?: {
@@ -63,55 +84,21 @@ export function createSetupContext(options?: {
   const env = process.env;
   const cwd = process.cwd();
 
-  // Determine standard runner command:
-  // 1. Standalone AOT binary (`exoproc.exe` / `exoproc`): point directly to `[process.execPath, 'mcp']`.
-  // 2. Bun available: `[bunCmd, 'x', 'exoproc', 'mcp']` (with full path to bun.exe on Windows when possible).
-  // 3. Node.js-only environment without Bun: `['npx' | 'npx.cmd', '-y', 'exoproc', 'mcp']` (bridges to cached AOT .exe).
+  // Determine runner command:
+  // 1. Dev mode: run local dist cli.js with Bun.
+  // 2. Standalone AOT binary (`exoproc.exe` / `exoproc`): point directly to `[process.execPath, 'mcp']`.
+  // 3. Running from source via Bun: point to `[bunCmd, cliPath, 'mcp']`.
   let command = options?.command;
   if (!command || command.length === 0) {
-    const execBase = process.execPath
-      ? basename(process.execPath).toLowerCase()
-      : '';
-    const isStandaloneBinary =
-      execBase.startsWith('exoproc') &&
-      !execBase.endsWith('.js') &&
-      !execBase.endsWith('.mjs') &&
-      !execBase.endsWith('.ts');
-
     const bunCmd = resolveBunCommand(home, platform);
     if (options?.dev) {
       const localDist = join(cwd, 'packages', 'exoproc', 'dist', 'cli.js');
       command = [bunCmd ?? 'bun', localDist, 'mcp'];
-    } else if (isStandaloneBinary) {
+    } else if (isAotBinary()) {
       command = [process.execPath, 'mcp'];
-    } else if (bunCmd) {
-      command = [bunCmd, 'x', 'exoproc', 'mcp'];
     } else {
-      let aotExePath: string | null = null;
-      if (platform === 'win32') {
-        const localAppData = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
-        const defaultAot = join(
-          localAppData,
-          'exoproc',
-          'cache',
-          'deps',
-          `exoproc-v${VERSION}.exe`,
-        );
-        if (existsSync(defaultAot)) {
-          aotExePath = defaultAot;
-        }
-      }
-
-      if (aotExePath) {
-        command = [aotExePath, 'mcp'];
-      } else {
-        command = [
-          platform === 'win32' ? 'npx.cmd' : 'npx',
-          '-y',
-          'exoproc',
-          'mcp',
-        ];
-      }
+      const localDist = join(cwd, 'packages', 'exoproc', 'dist', 'cli.js');
+      command = [bunCmd ?? 'bun', localDist, 'mcp'];
     }
   }
 
@@ -150,6 +137,38 @@ export function detectClients(ctx: SetupContext): ClientConfigStatus[] {
   return results;
 }
 
+async function collectConfiguredPluginSkills(
+  cwd: string,
+): Promise<DiscoveredSkill[]> {
+  const entries = resolveConfiguredPlugins({ cwd });
+  if (entries.length === 0) return [];
+  const skillDirs: string[] = [];
+  const loaded = await loadConfiguredPlugins(entries, { cwd }).catch(
+    () => null,
+  );
+  if (loaded) {
+    for (const plugin of loaded.plugins) {
+      if (plugin.skillsDir && existsSync(plugin.skillsDir)) {
+        skillDirs.push(plugin.skillsDir);
+      }
+    }
+  }
+  // Also auto-discover conventional `<pluginDir>/skills` folders even when a
+  // plugin doesn't explicitly export `skillsDir`.
+  for (const entry of entries) {
+    if (!entry.enabled) continue;
+    const pkgDir =
+      entry.installDir ?? resolvePluginPackageDir(entry.source, { cwd });
+    if (pkgDir) {
+      const conventional = join(pkgDir, 'skills');
+      if (existsSync(conventional) && !skillDirs.includes(conventional)) {
+        skillDirs.push(conventional);
+      }
+    }
+  }
+  return discoverPluginSkills(skillDirs);
+}
+
 export async function runSetup(
   options: SetupOptions = {},
 ): Promise<SetupSummary> {
@@ -157,6 +176,7 @@ export async function runSetup(
     command: options.command,
     dev: options.dev,
   });
+  const pluginSkills = await collectConfiguredPluginSkills(ctx.cwd);
   const statuses = detectClients(ctx);
 
   const targetStatuses = statuses.filter((st) => {
@@ -177,7 +197,11 @@ export async function runSetup(
   for (const st of targetStatuses) {
     if (options.skillOnly) {
       if (st.skillPaths.length > 0) {
-        const installed = installSkills(st.skillPaths, options.dryRun);
+        const installed = installSkills(
+          st.skillPaths,
+          options.dryRun,
+          pluginSkills,
+        );
         summary.skillsInstalled.push(...installed);
       }
       continue;
@@ -204,7 +228,11 @@ export async function runSetup(
     }
 
     if (st.skillPaths.length > 0) {
-      const installed = installSkills(st.skillPaths, options.dryRun);
+      const installed = installSkills(
+        st.skillPaths,
+        options.dryRun,
+        pluginSkills,
+      );
       summary.skillsInstalled.push(...installed);
     }
   }

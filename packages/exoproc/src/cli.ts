@@ -1,6 +1,5 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { realpathSync } from 'node:fs';
-import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import {
   intro,
@@ -17,10 +16,10 @@ import {
   runSetup,
   createSetupContext,
   detectClients,
+  isAotBinary,
   SUPPORTED_CLIENTS,
 } from './setup/index.js';
 import { runDoctor } from './doctor/index.js';
-import { isAotBinary, isMissingBunRuntime, runAotBridge } from './aot-proxy.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const VERSION = pkg.version || '0.7.0';
@@ -29,93 +28,27 @@ async function promptSelectClients(
   clients: typeof SUPPORTED_CLIENTS,
   detectedIds: Set<string>,
 ): Promise<string[]> {
-  if (process.stdin.isTTY) {
-    try {
-      const selected = await multiselect({
-        message: 'Select the AI agent(s) you want to configure:',
-        options: clients.map((c) => ({
-          value: c.id,
-          label: c.displayName,
-          hint: detectedIds.has(c.id) ? 'detected' : undefined,
-        })),
-        initialValues: clients
-          .filter((c) => detectedIds.has(c.id))
-          .map((c) => c.id),
-        required: false,
-      });
-
-      if (isCancel(selected)) {
-        cancel('Setup cancelled.');
-        return [];
-      }
-      return selected as string[];
-    } catch {
-      // Fallback to text prompt if TUI multiselect fails to initialize
-    }
+  if (!process.stdin.isTTY) {
+    return clients.filter((c) => detectedIds.has(c.id)).map((c) => c.id);
   }
-
-  log.step('Select the AI agent(s) you want to configure:');
-  clients.forEach((c, idx) => {
-    const isDetected = detectedIds.has(c.id);
-    const tag = isDetected ? pc.dim(' (detected)') : '';
-    console.log(`  [${idx + 1}] ${c.displayName}${tag}`);
-  });
-  console.log(`  [A] All Agents`);
-  console.log(`  [Q] Cancel / Quit\n`);
-
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
+  const selected = await multiselect({
+    message: 'Select the AI agent(s) you want to configure:',
+    options: clients.map((c) => ({
+      value: c.id,
+      label: c.displayName,
+      hint: detectedIds.has(c.id) ? 'detected' : undefined,
+    })),
+    initialValues: clients
+      .filter((c) => detectedIds.has(c.id))
+      .map((c) => c.id),
+    required: false,
   });
 
-  return new Promise((resolve) => {
-    rl.question(
-      'Enter numbers separated by comma (e.g. 1, 3) or "A" for all [default: A]: ',
-      (raw) => {
-        rl.close();
-        const input = raw.trim().toLowerCase();
-        if (!input || input === 'a' || input === 'all') {
-          resolve(clients.map((c) => c.id));
-          return;
-        }
-        if (input === 'q' || input === 'quit' || input === 'exit') {
-          resolve([]);
-          return;
-        }
-
-        const selectedIds = new Set<string>();
-        const parts = input.split(/[\s,]+/);
-
-        for (const part of parts) {
-          const num = parseInt(part, 10);
-          if (!isNaN(num) && num >= 1 && num <= clients.length) {
-            selectedIds.add(clients[num - 1]!.id);
-            continue;
-          }
-          const lower = part.toLowerCase();
-          if (lower === 'antigravity' || lower === 'gemini') {
-            selectedIds.add('gemini_cli');
-            continue;
-          }
-          const found = clients.find(
-            (c) =>
-              c.id.toLowerCase() === lower ||
-              c.displayName.toLowerCase().includes(lower),
-          );
-          if (found) {
-            selectedIds.add(found.id);
-          }
-        }
-
-        if (selectedIds.size === 0) {
-          log.warn('No valid agents selected.');
-          resolve([]);
-        } else {
-          resolve(Array.from(selectedIds));
-        }
-      },
-    );
-  });
+  if (isCancel(selected)) {
+    cancel('Setup cancelled.');
+    return [];
+  }
+  return selected as string[];
 }
 
 const BANNER_ART = [
@@ -134,29 +67,28 @@ function printBanner() {
     console.log(colors[i] ? colors[i](line) : line);
   });
   console.log(
-    `\n  ${pc.bold('Native Windows x64 Reverse Engineering & Instrumentation')} ${pc.dim(`v${VERSION}`)}\n` +
-      `  ${pc.dim('One CLI and MCP server for thread hijacking, function detours, and memory inspection.')}\n`,
+    `\n  ${pc.bold('Native Windows x64 Reverse Engineering & AI MCP Host')} ${pc.dim(`v${VERSION}`)}\n` +
+      `  ${pc.dim('20 core native tools (nthread, minhook, TinyCC JIT, Capstone) + optional plugins.')}\n`,
   );
 }
 
 function printHelp() {
   console.log(`
-${pc.bold('exoproc')} ${pc.dim(`v${VERSION}`)} - Native Windows x64 Reverse Engineering & Instrumentation
-One CLI and MCP server for thread hijacking, function detours, and memory inspection.
+${pc.bold('exoproc')} ${pc.dim(`v${VERSION}`)} - Native Windows x64 Reverse Engineering & AI MCP Host
 
 Usage:
   exoproc [command] [options]
-  (default: starts MCP server when run as AOT binary, or launches setup via npx / bun x)
+  (default: starts MCP server when run as AOT binary, or launches setup from source)
 
 Core Commands:
-  mcp                Run the Model Context Protocol (MCP) server
-                     (standard stdio transport for AI agents and IDEs)
+  mcp                Run the stdio Model Context Protocol (MCP) server
   setup              Configure AI agents with Exoproc MCP server & skills
-                     (Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, Zed)
-  doctor, status     Inspect host environment and agent configurations
+                     (Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, Zed)
+  doctor, status     Inspect host environment, AI agents, and binary SHA checksums
+  plugin             Manage add-ons (install, uninstall, update, catalog, search, info, init, add, list, enable, disable, doctor)
 
-Diagnostics & Tools:
-  ps, list-processes List active processes on host / target system
+Native Windows x64 Tools:
+  ps, list-processes List active processes
   windows            List visible desktop windows & child edit controls
   screenshot [path]  Capture desktop or window screenshot (PNG)
   compile <code|file> Compile C source to x86_64 machine code / shellcode
@@ -168,8 +100,8 @@ Global Options:
   --version, -v      Show Exoproc version
 
 Examples:
-  exoproc setup                      Interactive agent configuration
-  exoproc setup --yes                Auto-approve all detected agents
+  exoproc setup --yes                Auto-configure all detected AI agents
+  exoproc plugin install <source>    Install a plugin (GitHub spec, tarball, or path)
   exoproc mcp                        Start MCP server in stdio mode
   exoproc ps                         List running processes
   exoproc windows                    Inspect desktop windows
@@ -238,7 +170,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 
   // When no command is specified (or setup flags like --yes are passed directly):
   // - In AOT compiled binary (exoproc.exe): default directly to stdio MCP server for agent IDEs.
-  // - In npm / npx / bunx script runner: default to interactive setup wizard for developers!
+  // - In source / dev runner: default to interactive setup wizard for developers!
   const isSetupFlag =
     Boolean(cmd) &&
     (cmd === '--yes' ||
@@ -251,17 +183,17 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 
   if (!cmd || isSetupFlag) {
     if (isAotBinary() && !isSetupFlag) {
-      const { main: runMcp } = await import('exoproc-mcp');
+      const { main: runMcp } = await import('./mcp/index.js');
       process.argv = [process.argv[0]!, process.argv[1]!, ...args];
       await runMcp();
       return;
     }
 
-    // Default to setup in script / npx / bunx mode
+    // Default to setup in source / dev mode
     args = isSetupFlag ? ['setup', ...args] : ['setup'];
     cmd = 'setup';
   } else if (cmd === 'mcp' || cmd === '--mcp') {
-    const { main: runMcp } = await import('exoproc-mcp');
+    const { main: runMcp } = await import('./mcp/index.js');
     process.argv = [process.argv[0]!, process.argv[1]!, ...args.slice(1)];
     await runMcp();
     return;
@@ -427,13 +359,13 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   }
 
   if (cmd === 'ps' || cmd === 'list-processes') {
-    const { commandPs } = await import('./commands/ps.js');
+    const { commandPs } = await import('./commands/native.js');
     await commandPs({ json: isJson });
     return;
   }
 
   if (cmd === 'windows' || cmd === 'list-windows') {
-    const { commandWindows } = await import('./commands/windows.js');
+    const { commandWindows } = await import('./commands/native.js');
     await commandWindows({ json: isJson });
     return;
   }
@@ -450,7 +382,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       else if (!a.startsWith('-')) outputPath = a;
     }
 
-    const { commandScreenshot } = await import('./commands/screenshot.js');
+    const { commandScreenshot } = await import('./commands/native.js');
     await commandScreenshot({ outputPath, pid, title });
     return;
   }
@@ -472,7 +404,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify a C source file or -e "source code"');
       process.exit(1);
     }
-    const { commandCompile } = await import('./commands/compile.js');
+    const { commandCompile } = await import('./commands/native.js');
     await commandCompile({ codeOrPath: source, json: isJson });
     return;
   }
@@ -489,8 +421,14 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify code string to execute');
       process.exit(1);
     }
-    const { commandExec } = await import('./commands/exec.js');
+    const { commandExec } = await import('./commands/native.js');
     await commandExec({ code, pid, json: isJson });
+    return;
+  }
+
+  if (cmd === 'plugin' || cmd === 'plugins') {
+    const { commandPlugin } = await import('./commands/plugin.js');
+    await commandPlugin(args.slice(1));
     return;
   }
 
@@ -500,9 +438,37 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify script path to run');
       process.exit(1);
     }
-    const { commandRun } = await import('./commands/run.js');
+    const { commandRun } = await import('./commands/native.js');
     await commandRun(script);
     return;
+  }
+
+  // Dispatch plugin-registered CLI commands dynamically
+  const { PluginHost, loadConfiguredPlugins, resolveConfiguredPlugins } =
+    await import('exoproc-plugin-sdk');
+  const entries = resolveConfiguredPlugins();
+  if (entries.length > 0) {
+    const loaded = await loadConfiguredPlugins(entries);
+    const { createCoreServices } = await import('./mcp/server.js');
+    const host = new PluginHost({
+      hostVersion: VERSION,
+      services: { 'exoproc.core': createCoreServices() },
+    });
+    await host.initialize(loaded.plugins, {
+      disabledNames: loaded.disabledNames,
+      sources: loaded.sources,
+    });
+    const pluginCmds = host.registerCli();
+    const matched = pluginCmds.get(cmd);
+    if (matched) {
+      try {
+        await matched.run(args.slice(1), host.getContext());
+      } finally {
+        await host.dispose();
+      }
+      return;
+    }
+    await host.dispose();
   }
 
   console.error(
@@ -514,15 +480,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 export async function cli(
   args: string[] = process.argv.slice(2),
 ): Promise<void> {
-  try {
-    await runCli(args);
-  } catch (err: any) {
-    if (isMissingBunRuntime(err)) {
-      await runAotBridge(args);
-      return;
-    }
-    throw err;
-  }
+  await runCli(args);
 }
 
 function isMainModule(): boolean {

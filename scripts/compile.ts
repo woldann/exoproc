@@ -26,9 +26,8 @@ function parseArgs() {
 async function main() {
   const { target, outfile } = parseArgs();
 
-  // Read Exoproc package metadata
   const pkgJsonPath = join(EXOPROC_DIR, 'package.json');
-  let version = '0.7.0';
+  let version = '0.7.1';
   if (existsSync(pkgJsonPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
@@ -37,8 +36,10 @@ async function main() {
   }
 
   const isWindowsHost = process.platform === 'win32';
+  const defaultName =
+    isWindowsHost || target === 'windows' ? 'exoproc.exe' : 'exoproc';
   const defaultOutDir = join(EXOPROC_DIR, 'dist');
-  const finalOutfile = resolve(outfile ?? join(defaultOutDir, 'exoproc.exe'));
+  const finalOutfile = resolve(outfile ?? join(defaultOutDir, defaultName));
   const outParent = dirname(finalOutfile);
   if (!existsSync(outParent)) {
     mkdirSync(outParent, { recursive: true });
@@ -47,28 +48,40 @@ async function main() {
   const buildArgs: string[] = [
     'build',
     '--compile',
+    '--external',
+    '@aws-sdk/client-s3',
     '--define',
     'EXOPROC_AOT=true',
   ];
 
-  if (isWindowsHost && !target) {
-    // Native AOT compilation on Windows (or inside Wine with Bun Canary)
+  if (!target) {
+    // Native AOT compilation with API trimming (Bun 1.5.0+).
+    // `--aot-allow-code-from-disk` is required so the single AOT binary can
+    // dynamically `import()` user-installed external plugins.
     log.info(
-      'Compiling native Windows x64 AOT executable with API trimming...',
+      `Compiling native ${process.platform}-${process.arch} AOT binary with --aot --trim...`,
     );
-    buildArgs.push(
-      '--aot',
-      '--trim',
-      '--windows-title=Exoproc',
-      '--windows-description=Unified CLI & MCP Server for Windows x64 Instrumentation',
-      `--windows-version=${version}.0`,
-    );
+    buildArgs.push('--aot', '--trim', '--aot-allow-code-from-disk');
+    const assets = [
+      join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
+      join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),
+    ];
+    for (const asset of assets) {
+      if (existsSync(asset)) {
+        buildArgs.push('--asset', asset);
+      }
+    }
+    if (isWindowsHost) {
+      buildArgs.push(
+        '--windows-title=Exoproc',
+        '--windows-description=Native Windows x64 Instrumentation & Dynamic Plugin Host',
+        `--windows-version=${version}.0`,
+      );
+    }
   } else {
-    // Cross-compiling from Linux: Note that Bun --aot requires native compilation on Windows host
-    const targetPlatform =
-      target && target !== 'windows' ? target : 'bun-windows-x64';
+    const targetPlatform = target === 'windows' ? 'bun-windows-x64' : target;
     log.info(
-      `Cross-compiling Windows x64 binary (--target=${targetPlatform}). Note: native --aot requires building on Windows host.`,
+      `Cross-compiling binary (--target=${targetPlatform}). Note: native --aot requires building on the target OS.`,
     );
     buildArgs.push(`--target=${targetPlatform}`);
   }
@@ -98,11 +111,14 @@ async function main() {
     `Successfully generated AOT executable in ${elapsed}s (${sizeMb} MB)`,
   );
   log.line();
-  log.info(`Capabilities bundled into single executable:`);
-  log.info(`  - Default / No args : Starts stdio MCP server for AI agents`);
-  log.info(`  - "exoproc setup"   : Interactive AI agent configuration wizard`);
-  log.info(`  - "exoproc doctor"  : Health and dependency diagnostics`);
-  log.info(`  - "exoproc ps|windows|screenshot|compile|exec|run"`);
+  log.info('Capabilities bundled into single executable:');
+  log.info(
+    '  - Default / No args : Starts 20-tool core stdio MCP server + configured plugins',
+  );
+  log.info('  - "exoproc setup"   : Interactive AI agent configuration wizard');
+  log.info('  - "exoproc plugin"  : Install/manage external plugins');
+  log.info('  - "exoproc doctor"  : Health and dependency diagnostics');
+  log.info('  - "exoproc ps|windows|screenshot|compile|exec|run"');
 }
 
 main().catch((err) => {

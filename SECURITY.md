@@ -12,7 +12,7 @@
 We take the security of Exoproc and its users seriously. If you discover a security vulnerability or architectural flaw:
 
 1. **Do NOT open a public GitHub issue.**
-2. Report the vulnerability privately via [GitHub Private Vulnerability Reporting](https://github.com/w0ldan/exoproc/security/advisories/new).
+2. Report the vulnerability privately via [GitHub Private Vulnerability Reporting](https://github.com/woldann/exoproc/security/advisories/new).
 3. Include detailed steps to reproduce the issue, affected versions, and potential impact.
 4. We will acknowledge receipt within 48 hours and work with you on a coordinated disclosure timeline.
 

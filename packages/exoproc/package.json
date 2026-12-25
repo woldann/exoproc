@@ -3,9 +3,9 @@
   "publishConfig": {
     "access": "public"
   },
-  "mcpName": "io.github.w0ldan/exoproc",
+  "mcpName": "io.github.woldann/exoproc",
   "version": "0.7.1",
-  "description": "Unified CLI and Model Context Protocol (MCP) server for native Windows x64 reverse engineering, thread hijacking, function redirection, memory inspection, and runtime instrumentation.",
+  "description": "Native Windows x64 reverse engineering CLI, AOT binary, and dynamic AI MCP plugin host.",
   "main": "./dist/index.js",
   "bin": {
     "exoproc": "dist/cli.js"
@@ -22,12 +22,19 @@
     "./setup": {
       "types": "./dist/setup/index.d.ts",
       "import": "./dist/setup/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "import": "./dist/mcp/index.js"
+    },
+    "./mcp/server": {
+      "types": "./dist/mcp/server.d.ts",
+      "import": "./dist/mcp/server.js"
     }
   },
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0",
     "bun": ">=1.0.0"
   },
   "files": [
@@ -41,6 +48,7 @@
   "keywords": [
     "exoproc",
     "mcp",
+    "plugins",
     "reverse-engineering",
     "binary-analysis",
     "hooking",
@@ -57,27 +65,27 @@
   "author": "Serkan",
   "dependencies": {
     "@clack/prompts": "^1.8.1",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "picocolors": "^1.1.1",
+    "zod": "^3.24.1",
     "exoproc-utils": "^0.7.1",
-    "exoproc-mcp": "^0.7.1",
+    "exoproc-plugin-sdk": "^0.1.0",
     "bun-winapi": "^0.7.1",
     "bun-xffi": "^0.7.1",
     "bun-nthread": "^0.7.1",
     "bun-minhook": "^0.7.1",
     "bun-capstone": "^0.7.1",
-    "bun-njava": "^0.7.1",
     "exoproc-accessors": "^0.7.1",
     "exoproc-ipc": "^0.7.1",
-    "exoproc-runner": "^0.7.1",
     "exoproc-asm": "^0.7.1"
   },
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git",
+    "url": "git+https://github.com/woldann/exoproc.git",
     "directory": "packages/exoproc"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   }
 }

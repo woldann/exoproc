@@ -41,6 +41,10 @@ export interface IpcCallbackPayload {
   callbackId: string;
   method: string;
   args: any[];
+  /** Optional Java object handle of `this` when invoked on an instance method. */
+  selfHandle?: number;
+  /** Optional runtime Java class name of `this`. */
+  selfClass?: string;
 }
 
 export interface IpcCallbackResult {

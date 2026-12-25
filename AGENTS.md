@@ -10,8 +10,8 @@ It connects AI coding agents (Claude Code, Cursor, Windsurf, Claude Desktop, Ant
 
 **Current primary deliverables:**
 
-1. **MCP Server (`packages/exoproc-mcp`)**: A standard stdio Model Context Protocol (MCP) server exposing 21 tools for process discovery, memory manipulation, live Win32 code execution, minhook detours, nthread hijacking, TinyCC C-to-shellcode compilation, Capstone disassembly, and desktop window inspection.
-2. **Unified CLI & Setup (`packages/exoproc`)**: Self-contained CLI runner (`exoproc ps`, `windows`, `screenshot`, `compile`, `exec`, `run`, `doctor`) and automated agent configuration wizard (`exoproc setup`).
+1. **Unified CLI & MCP Server (`packages/exoproc`)**: Single Bun 1.5.0 native AOT binary (`exoproc.exe`) bundling the 20-tool core stdio MCP server (`src/mcp/`), interactive setup (`exoproc setup` with automatic plugin `SKILL.md` syncing), diagnostics (`exoproc doctor`), and dynamic plugin management (`exoproc plugin catalog|search|info|init|install|update|uninstall|add|doctor`).
+2. **Plugin SDK (`packages/plugin-sdk`)**: Dependency-ordered (`requires`) plugin host with typed `ctx.requirePlugin()` & host service injection (`ctx.getService('exoproc.core')`), `giget` / SHA-256-verified `.tar.gz` / local path installer (zero npm / `bun add` needed for end users), remote marketplace catalog support, and `scaffoldPlugin()`.
 3. **Core Systems Stack (`xffi`, `winapi`, `nthread`, `minhook`)**: Foundational memory accessors, thread redirection without `CreateRemoteThread`, and trampoline generation with far-detour relays.
 
 ## Commands
@@ -20,7 +20,7 @@ It connects AI coding agents (Claude Code, Cursor, Windsurf, Claude Desktop, Ant
 # Install dependencies (also runs exoproc-utils deps caching postinstall)
 bun install
 
-# Manage/download binary dependencies (Capstone DLL, ECJ, Tiny-Remapper)
+# Manage/download binary dependencies (Capstone DLL)
 bun run deps
 bun run deps:force    # re-download and re-verify all binary dependencies
 
@@ -35,10 +35,10 @@ bun run bump:changed --all   # bump all packages simultaneously
 
 # Run test suites
 bun test                                           # all tests
-bun test tests/exoproc-mcp/mcp.test.ts             # MCP tests
+bun test tests/exoproc/mcp.test.ts                 # MCP tests
 bun test tests/exoproc/cli.test.ts                 # CLI tests
 
-# Type checking (all 23 packages & test suites)
+# Type checking (all 15 packages & test suites)
 bun run typecheck   # bun check && bun check -p tests/tsconfig.json
 
 # Lint / format
@@ -49,8 +49,7 @@ bun run format:check
 
 ## Requirements
 
-- **Repository / Contributor Development:** Bun version `>=1.4.4`. Required for workspace developers who clone the repo to use native multi-core TypeScript type checking via `bun check` and native code formatting via `bun fmt`.
-- **End-User / Package Consumer:** Standard Bun (`>=1.0.0`) or Node.js (`>=18.0.0`) via `bunx` / `npx`. Direct consumers of published packages do not run linter/typecheck toolchains and do not need Bun 1.4.4.
+- **Runtime Requirement:** Bun version `>=1.5.0` (Bun-only repo). End users run the standalone AOT executable (`exoproc.exe`) with zero Bun/Node installation required. Contributors use `bun check` for native multi-core type checking and `bun fmt` for formatting.
 
 ## Architecture
 
@@ -77,18 +76,13 @@ bun-nshm              (Win32 shared memory transport & de-elevated process spawn
   ^
 exoproc-accessors     (composite accessors: memcmp-read, memset-write, process-cache)
   ^
-exoproc-jjit          (Java 8/17+ in-memory compiler [ECJ] & bytecode obfuscation [Tiny-Remapper])
-  ├── bun-njava       (JVM reverse engineering, JNI reflection, Java.type dynamic proxies)
-  ├── njava-agent     (in-process Java agent for high-speed bytecode injection and reflection RPC)
-  ├── exoproc-mappings(obfuscation mapping resolver: Tiny v1, MCP, Mojang, SRG, Spigot)
-  ├── exoproc-runtime (modular runtime execution context, Nashorn compatibility shims)
-  └── exoproc-nashorn (Nashorn engine shims for Java 15+)
+exoproc-ipc           (Named Pipe & Unix socket IPC helpers)
   ^
-exoproc-runner        (ambient execution context for C-style Win32 automation scripts)
+exoproc-asm           (x64 assembler & stub emitter)
   ^
-exoproc-mcp           (21-tool Model Context Protocol server over stdio)
+exoproc-plugin-sdk    (plugin host, dependency ordering, giget/tarball installer, scaffolding)
   ^
-exoproc               (Unified CLI: `exoproc setup`, `doctor`, `mcp`, `ps`, `windows`, `screenshot`, `compile`, `exec`)
+exoproc               (Unified CLI, AOT binary, & 20-tool stdio MCP server under src/mcp/)
 ```
 
 ### xffi
@@ -173,29 +167,21 @@ The active hooking strategy — a real MinHook-style trampoline/detour hook (5-b
 - Two-phase `create(target)` / `enable(detour)`: `create()` builds the trampoline only (target untouched), so `hook.trampoline` is known before the caller compiles their detour (bake it in as a literal). `target` is a `CFunction`; the detour is a `CMachineCode` (injected on demand via `resolveDetour` → `memory.machineCode`, unless already-injected) or a `CFunction` — never a raw address. `enable()` is idempotent + hot-swappable (re-call with a different detour to re-target the JMP).
 - **Far-detour relay:** if the resolved detour is outside the 5-byte JMP's rel32 range (e.g. an existing kernel32 function like `GetCurrentThreadId`, which sits beyond ±2GB from an injected target), `enable()` `allocNear`s a 14-byte relay stub near the target (`jmp qword ptr [rip+0]; <abs u64>`), points the JMP at the relay, and the relay absolutely jumps to the far detour (`MinHookInstance.relay`, lazily allocated, rewritten on hot-swap, freed in `destroy()`). Near detours still get a direct JMP. This is real MinHook's gateway/relay behavior; it's what lets _any_ `CFunction` be a detour regardless of distance. Drive via the handle: `const h = await minhook.create(mem, targetFn); await h.enable(detourSc); await h.disable(); await h.destroy();` (see the Hook base classes in `winapi`). Verified cross-process by `tests/minhook/minhook-indirect-nthread.test.ts`, which injects a function into a spawned `TestProcess` target, hooks it over `IndirectNThreadHostAccessor`, and _invokes_ it on the hijacked thread — a passthrough detour returns the original value (proving the trampoline), a `return 1234` detour overrides it (proving execution) — cross-checked by an independent raw `ReadProcessMemory` read of the installed JMP.
 
-### njava
+### exoproc (CLI & MCP Server)
 
-JVM instrumentation and runtime reflection layer:
+The high-level CLI, setup engine, and Model Context Protocol (MCP) server live in `packages/exoproc`:
 
-- **`Java.type(className)`** — Nashorn-compatible dynamic class proxy resolving static methods, fields, constructors, and nested classes. Works across obfuscated targets via `njava-mappings`.
-- **`AgentBridge` vs. `ReflectionBridge`** — `ReflectionBridge` operates via in-memory JNI calls without modifying the JVM target; `AgentBridge` connects to the in-process `Exoproc.java` agent for high-speed bytecode injection and reflection RPC.
-- **Exception Unwrapping** — Java `Throwable` instances (e.g. `ClassNotFoundException`, `InvocationTargetException`) are automatically caught, unwrapped, and converted into standard JavaScript `Error` objects so that normal TypeScript `try { ... } catch (err: any)` blocks handle JVM exceptions naturally.
-- **Nashorn Compatibility** — Provides shims for `Java.type`, `Java.from`, `Java.to`, and standard global primitives even on Java 15+ where Nashorn was removed from the JDK.
-
-### exoproc & exoproc-mcp
-
-The high-level CLI, setup engine, and Model Context Protocol (MCP) server:
-
-- **`exoproc-mcp`** — Dedicated stdio Model Context Protocol server exposing 21 high-performance tools (`list_processes`, `spawn_process`, `open_accessor`, `close_accessor`, `read_memory`, `write_memory`, `scan_pattern`, `allocate_memory`, `list_hooks`, `minhook_install`, `minhook_remove`, `nthread_call`, `execute_code`, `execute_local_code`, `execute_command`, `disassemble`, `compile_c`, `compile_shellcode`, `jvm_inspect_jar`, `list_windows`, `take_screenshot`). Pure stdio transport, zero ports, zero background daemon.
-- **`exoproc`** — Unified binary and CLI (`packages/exoproc`). Provides:
+- **MCP Server (`src/mcp/`)** — Dedicated stdio Model Context Protocol server exposing 20 core native tools (`list_processes`, `spawn_process`, `execute_command`, `open_accessor`, `close_accessor`, `read_memory`, `write_memory`, `scan_pattern`, `allocate_memory`, `list_hooks`, `minhook_install`, `minhook_remove`, `nthread_call`, `execute_code`, `execute_local_code`, `disassemble`, `compile_c`, `compile_shellcode`, `list_windows`, `take_screenshot`). Pure stdio transport, zero ports, zero background daemon.
+- **CLI (`src/cli.ts`)** — Unified binary providing:
   - `exoproc setup` — Multi-agent setup wizard detecting and configuring Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
   - `exoproc doctor` — Host environment, AI agent configuration, and binary dependencies SHA checksum diagnostics.
   - `exoproc mcp` — Runs the stdio MCP server.
+  - `exoproc plugin` — Manages external plugins (`catalog`, `search`, `info`, `init`, `install`, `update`, `uninstall`, `add`, `list`, `enable`, `disable`, `doctor`).
   - `exoproc ps`, `windows`, `screenshot`, `compile`, `exec`, `run` — Terminal diagnostics tools.
 
 ### Binary Dependency Management & On-Demand Caching
 
-External native binaries (`capstone.dll`, ECJ compiler JARs, Tiny-Remapper JAR) are managed through modular `deps.json` files and cached locally on demand:
+External native binaries (`capstone.dll`) are managed through modular `deps.json` files and cached locally on demand:
 
 - **Lightweight Distribution:** Published npm tarballs do not bundle large binaries (under 1MB package footprint).
 - **Central OS Cache:** Resolved via `getDepsCacheDir()` in `exoproc-utils` to:
@@ -203,8 +189,7 @@ External native binaries (`capstone.dll`, ECJ compiler JARs, Tiny-Remapper JAR) 
   - Windows: `%LOCALAPPDATA%\exoproc\cache\deps\`
 - **Modular `deps.json` Definitions:**
   - `packages/capstone/core/deps.json`: `capstone.dll` (Win64) with SHA-1 and SHA-256.
-  - `packages/java/jjit/deps.json`: `ecj-3.26.0.jar` (Java 8), `ecj-3.46.100.jar` (Java 17+), and `tiny-remapper-0.14.1-fat.jar`.
-- **On-Demand First-Use Download:** When a tool requiring an external binary is invoked (`findCapstoneDll()`, `resolveEcjJarPath()`, `resolveTinyRemapperJarPath()`), `resolveOrDownloadDepSync()` checks the persistent cache. If missing, it downloads from the verified URL, validates SHA-1/SHA-256 hashes, performs surgical extraction if in a zip archive, and stores it in the central cache for subsequent zero-latency access.
+- **On-Demand First-Use Download:** When a tool requiring an external binary is invoked (`findCapstoneDll()`), `resolveOrDownloadDepSync()` checks the persistent cache. If missing, it downloads from the verified URL, validates SHA-1/SHA-256 hashes, performs surgical extraction if in a zip archive, and stores it in the central cache for subsequent zero-latency access.
 - **SHA Verification in `exoproc doctor`:** `runDoctor()` invokes `inspectAllDeps()`, computing hashes on all existing binaries and comparing against expected SHA-1/SHA-256 values. If any binary is modified or corrupted, `status: 'mismatch'` is triggered with an `error` health status.
 
 ### Independent Package Versioning

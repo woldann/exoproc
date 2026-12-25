@@ -11,14 +11,14 @@ Exoproc is a monorepo built using **Bun workspaces**, targeting native **Windows
 ### System Requirements
 
 - **Windows x64**
-- **Bun version >= 1.4.4** (Bun 1.4+ provides native multi-core TypeScript type checking via `bun check` and native formatting via `bun fmt`).
+- **Bun version >= 1.5.0** (Bun 1.5 provides native AOT compilation, multi-core TypeScript type checking via `bun check`, and native formatting via `bun fmt`).
 
 ### Initializing the Repository
 
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/w0ldan/exoproc.git
+   git clone https://github.com/woldann/exoproc.git
    cd exoproc
    ```
 
@@ -26,7 +26,7 @@ Exoproc is a monorepo built using **Bun workspaces**, targeting native **Windows
    ```bash
    bun install
    ```
-   _Note: This automatically triggers a postinstall hook (`exoproc-utils deps`) to download and verify required native binaries (`capstone.dll`, ECJ compiler JARs, Tiny-Remapper JAR) into the local cache with SHA-256 validation._
+   _Note: This automatically triggers a postinstall hook (`exoproc-utils deps`) to download and verify required native binaries (`capstone.dll`) into the local cache with SHA-256 validation._
 
 ---
 
@@ -77,8 +77,8 @@ The repository consists of modular packages designed for low-level systems progr
 - **Thread Hijacking (`bun-nthread`)**: Windows x64 thread context redirection via stub allocation without `CreateRemoteThread`.
 - **Function Redirection (`bun-minhook`)**: 5-byte JMP relative detours, instruction relocation, trampoline allocation, and far-detour relays.
 - **Shared Memory & Process Spawning (`bun-nshm`)**: High-throughput shared memory IPC and de-elevated process spawning.
-- **JVM Instrumentation (`exoproc-jjit`, `bun-njava`, `njava-agent`, `exoproc-mappings`)**: In-memory Java bytecode compilation (ECJ), Tiny-Remapper integration, dynamic Nashorn proxies, and JNI reflection.
-- **MCP Server & CLI (`packages/exoproc-mcp`, `packages/exoproc`)**: 22-tool Model Context Protocol server over stdio and unified CLI runner (`exoproc setup`, `doctor`, `mcp`, `ps`, `exec`).
+- **Plugin System (`exoproc-plugin-sdk`)**: Dependency-ordered plugin host (`requires`), host service bridge (`ctx.getService('exoproc.core')`), `giget` / SHA-256 tarball installer, remote marketplace catalogs, and `scaffoldPlugin()`.
+- **Unified CLI & MCP Server (`packages/exoproc`)**: Single Bun 1.5.0 native AOT binary (`exoproc.exe`) bundling the 20-tool core stdio MCP server (`src/mcp/`), setup wizard (`exoproc setup`), diagnostics (`exoproc doctor`), and plugin CLI (`exoproc plugin`).
 
 ---
 
@@ -108,7 +108,7 @@ Format: `<type>(<scope>): <short description>`
 
 **Allowed scopes:**
 
-- `xffi`, `accessors`, `winapi`, `capstone`, `nthread`, `minhook`, `nshm`, `dummy`, `utils`, `exoproc`, `deps`, `workspace`
+- `xffi`, `accessors`, `winapi`, `capstone`, `nthread`, `minhook`, `nshm`, `ipc`, `asm`, `dummy`, `utils`, `plugin-sdk`, `exoproc`, `deps`, `ci`, `release`, `workspace`
 
 **Examples:**
 

@@ -61,9 +61,15 @@ if (process.platform !== 'win32') {
       name: 'platform-test-skipper',
       setup(build) {
         build.onLoad({ filter: filterRegex }, (args) => {
-          const match = args.path
-            .replace(/\\/g, '/')
-            .match(/(?:dist-tests|tests)\/([^/]+)\//);
+          const normalized = args.path.replace(/\\/g, '/');
+          // `cli.test.ts` only exercises cross-platform setup/doctor/catalog logic.
+          if (
+            normalized.endsWith('/exoproc/cli.test.ts') ||
+            normalized.endsWith('/exoproc/cli.test.js')
+          ) {
+            return undefined;
+          }
+          const match = normalized.match(/(?:dist-tests|tests)\/([^/]+)\//);
           const pkg = match ? match[1] : 'unknown';
           return {
             contents: `import { test } from 'bun:test';\ntest.skip('[SKIP] Package "${pkg}" is Windows-only, skipping on ${process.platform}', () => {});\n`,
@@ -81,33 +87,7 @@ try {
   dotenv.default?.config?.({ path: path.resolve(__dirname, '.env') });
 } catch {}
 
-// Compile Idle.class fixture on-the-fly using njava's compileJavaSync if missing
-async function ensureIdleFixture(): Promise<void> {
-  const fixturesDir = path.resolve(__dirname, 'njava', 'fixtures');
-  const idleClass = path.join(fixturesDir, 'Idle.class');
-  if (existsSync(idleClass)) return;
-
-  const idleJava = path.join(fixturesDir, 'Idle.java');
-  if (!existsSync(idleJava)) return;
-
-  try {
-    const { compileJavaSync } =
-      await import('../packages/java/jjit/src/compiler.js');
-    const { getTestJavaPath } = await import('./njava/java-test-helpers.js');
-    const javaPath = getTestJavaPath(8);
-    const source = readFileSync(idleJava, 'utf8');
-    compileJavaSync({
-      source,
-      javaPath,
-      javaVersion: 8,
-      outputDir: fixturesDir,
-    });
-  } catch {}
-}
-
-if (process.platform === 'win32') {
-  await ensureIdleFixture();
-}
+// Java/Minecraft test fixtures moved to standalone `exoproc-java` and `exoproc-minecraft` repos.
 //
 // The logger (exoproc-utils) reads EXOPROC_LOG_DIR once, at module load, to
 // decide where its DailyRotateFile writes (default: ~/AppData/Roaming/Exoproc/

@@ -1,9 +1,9 @@
 # bun-xffi
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/w0ldan/exoproc/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/woldann/exoproc/blob/main/LICENSE)
 
 The core FFI and native systems programming foundation of the
-[Exoproc](https://github.com/w0ldan/exoproc) toolkit for Bun. It provides the
+[Exoproc](https://github.com/woldann/exoproc) toolkit for Bun. It provides the
 C-ABI type system, memory accessor abstractions, a runtime **TinyCC** JIT, and
 struct/union layout calculations — all backed by real memory, local or remote.
 
@@ -127,14 +127,14 @@ console.log(Kernel32.symbols.GetCurrentThreadId());
 | `bun-minhook`  | Real 5-byte `jmp` + trampoline/detour hooking                      |
 | `bun-capstone` | Capstone disassembler bindings                                     |
 
-See the [main repository](https://github.com/w0ldan/exoproc) for the full
+See the [main repository](https://github.com/woldann/exoproc) for the full
 picture of how these compose into cross-process hooking and instrumentation.
 
 ## Contributing & Security
 
-See [CONTRIBUTING.md](https://github.com/w0ldan/exoproc/blob/main/CONTRIBUTING.md)
+See [CONTRIBUTING.md](https://github.com/woldann/exoproc/blob/main/CONTRIBUTING.md)
 for development setup.
 
 ## License
 
-[MIT](https://github.com/w0ldan/exoproc/blob/main/LICENSE)
+[MIT](https://github.com/woldann/exoproc/blob/main/LICENSE)

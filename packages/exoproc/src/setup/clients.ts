@@ -1,6 +1,34 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { BUNDLED_SKILL_NAMES } from './skill-installer.js';
 import type { ClientDefinition, SetupContext } from './types.js';
+
+function skillDirPaths(rootDir: string): string[] {
+  return BUNDLED_SKILL_NAMES.map((name) => join(rootDir, name, 'SKILL.md'));
+}
+
+function flatSkillPaths(rootDir: string, ext: string): string[] {
+  return BUNDLED_SKILL_NAMES.map((name) => join(rootDir, `${name}.${ext}`));
+}
+
+function claudeDesktopConfigPaths(ctx: SetupContext): string[] {
+  if (ctx.platform === 'win32') {
+    const appData = ctx.env.APPDATA || join(ctx.home, 'AppData', 'Roaming');
+    return [join(appData, 'Claude', 'claude_desktop_config.json')];
+  }
+  if (ctx.platform === 'darwin') {
+    return [
+      join(
+        ctx.home,
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json',
+      ),
+    ];
+  }
+  return [join(ctx.home, '.config', 'Claude', 'claude_desktop_config.json')];
+}
 
 export const SUPPORTED_CLIENTS: ClientDefinition[] = [
   {
@@ -9,8 +37,8 @@ export const SUPPORTED_CLIENTS: ClientDefinition[] = [
     format: 'json',
     getConfigPaths: (ctx: SetupContext) => [join(ctx.home, '.claude.json')],
     getSkillPaths: (ctx: SetupContext) => [
-      join(ctx.home, '.claude', 'skills', 'exoproc', 'SKILL.md'),
-      join(ctx.home, '.claude', 'commands', 'exoproc.md'),
+      ...skillDirPaths(join(ctx.home, '.claude', 'skills')),
+      ...flatSkillPaths(join(ctx.home, '.claude', 'commands'), 'md'),
     ],
     detect: (ctx: SetupContext) =>
       existsSync(join(ctx.home, '.claude')) ||
@@ -28,9 +56,8 @@ export const SUPPORTED_CLIENTS: ClientDefinition[] = [
       }
       return paths;
     },
-    getSkillPaths: (ctx: SetupContext) => [
-      join(ctx.home, '.cursor', 'rules', 'exoproc.mdc'),
-    ],
+    getSkillPaths: (ctx: SetupContext) =>
+      flatSkillPaths(join(ctx.home, '.cursor', 'rules'), 'mdc'),
     detect: (ctx: SetupContext) =>
       existsSync(join(ctx.home, '.cursor')) ||
       existsSync(join(ctx.cwd, '.cursor')),
@@ -49,32 +76,11 @@ export const SUPPORTED_CLIENTS: ClientDefinition[] = [
     id: 'claude_desktop',
     displayName: 'Claude Desktop',
     format: 'json',
-    getConfigPaths: (ctx: SetupContext) => {
-      if (ctx.platform === 'win32') {
-        const appData = ctx.env.APPDATA || join(ctx.home, 'AppData', 'Roaming');
-        return [join(appData, 'Claude', 'claude_desktop_config.json')];
-      }
-      if (ctx.platform === 'darwin') {
-        return [
-          join(
-            ctx.home,
-            'Library',
-            'Application Support',
-            'Claude',
-            'claude_desktop_config.json',
-          ),
-        ];
-      }
-      return [
-        join(ctx.home, '.config', 'Claude', 'claude_desktop_config.json'),
-      ];
-    },
-    detect: (ctx: SetupContext) => {
-      const paths = SUPPORTED_CLIENTS.find(
-        (c) => c.id === 'claude_desktop',
-      )!.getConfigPaths(ctx);
-      return paths.some((p) => existsSync(dirname(p)) || existsSync(p));
-    },
+    getConfigPaths: claudeDesktopConfigPaths,
+    detect: (ctx: SetupContext) =>
+      claudeDesktopConfigPaths(ctx).some(
+        (p) => existsSync(dirname(p)) || existsSync(p),
+      ),
   },
   {
     id: 'gemini_cli',
@@ -85,9 +91,10 @@ export const SUPPORTED_CLIENTS: ClientDefinition[] = [
       join(ctx.home, '.gemini', 'antigravity', 'mcp_config.json'),
     ],
     getSkillPaths: (ctx: SetupContext) => [
-      join(ctx.home, '.gemini', 'config', 'skills', 'exoproc', 'SKILL.md'),
-      join(ctx.home, '.gemini', 'antigravity', 'skills', 'exoproc', 'SKILL.md'),
-      join(ctx.cwd, '.agents', 'skills', 'exoproc', 'SKILL.md'),
+      ...skillDirPaths(join(ctx.home, '.gemini', 'config', 'skills')),
+      ...skillDirPaths(join(ctx.home, '.gemini', 'antigravity', 'skills')),
+      ...skillDirPaths(join(ctx.home, '.agents', 'skills')),
+      ...skillDirPaths(join(ctx.cwd, '.agents', 'skills')),
     ],
     detect: (ctx: SetupContext) =>
       existsSync(join(ctx.home, '.gemini')) ||
@@ -153,6 +160,8 @@ export const SUPPORTED_CLIENTS: ClientDefinition[] = [
       join(ctx.home, '.config', 'opencode', 'opencode.json'),
       join(ctx.home, '.config', 'opencode', 'mcp.json'),
     ],
+    getSkillPaths: (ctx: SetupContext) =>
+      skillDirPaths(join(ctx.home, '.config', 'opencode', 'skills')),
     detect: (ctx: SetupContext) =>
       existsSync(join(ctx.home, '.config', 'opencode')),
   },

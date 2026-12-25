@@ -28,18 +28,12 @@ describe('exoproc-utils downloader', () => {
   it('locates workspace deps configs', () => {
     const configs = findWorkspaceDepsConfigs(process.cwd());
     assert.ok(Array.isArray(configs));
-    assert.ok(
-      configs.length >= 2,
-      'Should find at least capstone and jjit deps.json',
-    );
+    assert.ok(configs.length >= 1, 'Should find at least capstone deps.json');
 
     const names = configs.map((c) => c.packageName);
     assert.ok(
       names.includes('bun-capstone') ||
         names.some((n) => n?.includes('capstone')),
-    );
-    assert.ok(
-      names.includes('exoproc-jjit') || names.some((n) => n?.includes('jjit')),
     );
   });
 
@@ -57,10 +51,7 @@ describe('exoproc-utils downloader', () => {
   it('inspects dependency checksums and detects mismatches or verified state', () => {
     const results = inspectAllDeps(process.cwd());
     assert.ok(Array.isArray(results));
-    assert.ok(
-      results.length >= 4,
-      'Must inspect at least capstone + 3 java deps',
-    );
+    assert.ok(results.length >= 1, 'Must inspect at least capstone dep');
 
     for (const res of results) {
       assert.ok(res.name);
@@ -113,7 +104,7 @@ describe('exoproc-utils downloader', () => {
     );
     try {
       downloadFileSync(
-        'https://raw.githubusercontent.com/w0ldan/exoproc/main/package.json',
+        'https://raw.githubusercontent.com/woldann/exoproc/main/package.json',
         testDest,
       );
       assert.ok(existsSync(testDest));

@@ -21,7 +21,6 @@
       "name": "exoproc-accessors",
       "version": "0.7.1",
       "dependencies": {
-        "bun-njava": "^0.7.1",
         "bun-nshm": "^0.7.1",
         "bun-nthread": "^0.7.1",
         "bun-winapi": "^0.7.1",
@@ -67,38 +66,18 @@
       },
       "dependencies": {
         "@clack/prompts": "^1.8.1",
-        "exoproc-utils": "^0.7.1",
-        "picocolors": "^1.1.1",
-      },
-      "optionalDependencies": {
-        "bun-capstone": "^0.7.1",
-        "bun-minhook": "^0.7.1",
-        "bun-njava": "^0.7.1",
-        "bun-nthread": "^0.7.1",
-        "bun-winapi": "^0.7.1",
-        "bun-xffi": "^0.7.1",
-        "exoproc-accessors": "^0.7.1",
-        "exoproc-ipc": "^0.7.1",
-        "exoproc-mcp": "^0.7.1",
-      },
-    },
-    "packages/exoproc-mcp": {
-      "name": "exoproc-mcp",
-      "version": "0.7.1",
-      "bin": {
-        "exoproc-mcp": "dist/index.js",
-      },
-      "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.1",
         "bun-capstone": "^0.7.1",
         "bun-minhook": "^0.7.1",
-        "bun-njava": "^0.7.1",
         "bun-nthread": "^0.7.1",
         "bun-winapi": "^0.7.1",
         "bun-xffi": "^0.7.1",
         "exoproc-accessors": "^0.7.1",
+        "exoproc-asm": "^0.7.1",
         "exoproc-ipc": "^0.7.1",
+        "exoproc-plugin-sdk": "^0.1.0",
         "exoproc-utils": "^0.7.1",
+        "picocolors": "^1.1.1",
         "zod": "^3.24.1",
       },
     },
@@ -107,84 +86,6 @@
       "version": "0.7.1",
       "dependencies": {
         "exoproc-utils": "^0.7.1",
-      },
-    },
-    "packages/java/agent": {
-      "name": "njava-agent",
-      "version": "0.7.1",
-      "dependencies": {
-        "exoproc-ipc": "^0.7.1",
-        "exoproc-jjit": "^0.7.1",
-        "exoproc-utils": "^0.7.1",
-      },
-      "devDependencies": {
-        "typescript": "^5.8.2",
-      },
-    },
-    "packages/java/jjit": {
-      "name": "exoproc-jjit",
-      "version": "0.7.1",
-      "dependencies": {
-        "exoproc-mappings": "^0.7.1",
-        "exoproc-utils": "^0.7.1",
-      },
-      "devDependencies": {
-        "typescript": "^5.8.2",
-      },
-    },
-    "packages/java/mappings": {
-      "name": "exoproc-mappings",
-      "version": "0.7.1",
-      "devDependencies": {
-        "typescript": "^5.8.2",
-      },
-    },
-    "packages/java/nashorn": {
-      "name": "exoproc-nashorn",
-      "version": "0.7.1",
-      "devDependencies": {
-        "exoproc-mappings": "^0.7.1",
-        "typescript": "^5.8.2",
-      },
-    },
-    "packages/java/njava": {
-      "name": "bun-njava",
-      "version": "0.7.1",
-      "dependencies": {
-        "bun-winapi": "^0.7.1",
-        "bun-xffi": "^0.7.1",
-        "exoproc-ipc": "^0.7.1",
-        "exoproc-jjit": "^0.7.1",
-        "exoproc-mappings": "^0.7.1",
-        "exoproc-utils": "^0.7.1",
-        "njava-agent": "^0.7.1",
-      },
-    },
-    "packages/java/runtime": {
-      "name": "exoproc-runtime",
-      "version": "0.7.1",
-      "dependencies": {
-        "exoproc-jjit": "^0.7.1",
-        "exoproc-mappings": "^0.7.1",
-        "exoproc-nashorn": "^0.7.1",
-        "exoproc-utils": "^0.7.1",
-      },
-      "devDependencies": {
-        "typescript": "^5.8.2",
-      },
-    },
-    "packages/minecraft": {
-      "name": "exoproc-minecraft",
-      "version": "0.7.1",
-      "dependencies": {
-        "bun-njava": "^0.7.1",
-        "bun-xffi": "^0.7.1",
-        "exoproc-mappings": "^0.7.1",
-      },
-      "optionalDependencies": {
-        "bun-njava": "^0.7.1",
-        "bun-xffi": "^0.7.1",
-        "exoproc-accessors": "^0.7.1",
       },
     },
     "packages/minhook": {
@@ -215,14 +116,13 @@
         "exoproc-utils": "^0.7.1",
       },
     },
-    "packages/runner": {
-      "name": "exoproc-runner",
-      "version": "0.7.1",
+    "packages/plugin-sdk": {
+      "name": "exoproc-plugin-sdk",
+      "version": "0.1.0",
       "dependencies": {
-        "bun-winapi": "^0.7.1",
-        "bun-xffi": "^0.7.1",
-        "exoproc-accessors": "^0.7.1",
-        "exoproc-utils": "^0.7.1",
+        "giget": "^3.3.2",
+        "nypm": "^0.6.12",
+        "zod": "^3.24.1",
       },
     },
     "packages/utils": {
@@ -421,8 +321,6 @@
 
     "bun-minhook": ["bun-minhook@workspace:packages/minhook"],
 
-    "bun-njava": ["bun-njava@workspace:packages/java/njava"],
-
     "bun-nshm": ["bun-nshm@workspace:packages/nshm"],
 
     "bun-nthread": ["bun-nthread@workspace:packages/nthread"],
@@ -444,6 +342,8 @@
     "chalk": ["chalk@5.6.2", "", {}, "sha512-7NzBL0rN6fMUW+f7A6Io4h40qQlG+xGmtMxfbnH/K7TAtt8JQWVQK+6g0UXKMeVJoyV5EkkNsErQ8pVD3bLHbA=="],
 
     "chardet": ["chardet@2.2.0", "", {}, "sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA=="],
+
+    "citty": ["citty@0.2.2", "", {}, "sha512-+6vJA3L98yv+IdfKGZHBNiGW5KHn22e/JwID0Strsz8h4S/csAu/OuICwxrg44k5MRiZHWIo8XXuJgQTriRP4w=="],
 
     "cliui": ["cliui@8.0.1", "", { "dependencies": { "string-width": "^4.2.0", "strip-ansi": "^6.0.1", "wrap-ansi": "^7.0.0" } }, "sha512-BSeNnyus75C4//NQ9gQt1/csTXyo/8Sb+afLAkzAptFuMsod9HFokGNudZpi/oQV73hnVK+sR+5PVRMd+Dr7YQ=="],
 
@@ -541,19 +441,7 @@
 
     "exoproc-ipc": ["exoproc-ipc@workspace:packages/ipc"],
 
-    "exoproc-jjit": ["exoproc-jjit@workspace:packages/java/jjit"],
-
-    "exoproc-mappings": ["exoproc-mappings@workspace:packages/java/mappings"],
-
-    "exoproc-mcp": ["exoproc-mcp@workspace:packages/exoproc-mcp"],
-
-    "exoproc-minecraft": ["exoproc-minecraft@workspace:packages/minecraft"],
-
-    "exoproc-nashorn": ["exoproc-nashorn@workspace:packages/java/nashorn"],
-
-    "exoproc-runner": ["exoproc-runner@workspace:packages/runner"],
-
-    "exoproc-runtime": ["exoproc-runtime@workspace:packages/java/runtime"],
+    "exoproc-plugin-sdk": ["exoproc-plugin-sdk@workspace:packages/plugin-sdk"],
 
     "exoproc-utils": ["exoproc-utils@workspace:packages/utils"],
 
@@ -602,6 +490,8 @@
     "get-intrinsic": ["get-intrinsic@1.3.0", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.2", "es-define-property": "^1.0.1", "es-errors": "^1.3.0", "es-object-atoms": "^1.1.1", "function-bind": "^1.1.2", "get-proto": "^1.0.1", "gopd": "^1.2.0", "has-symbols": "^1.1.0", "hasown": "^2.0.2", "math-intrinsics": "^1.1.0" } }, "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ=="],
 
     "get-proto": ["get-proto@1.0.1", "", { "dependencies": { "dunder-proto": "^1.0.1", "es-object-atoms": "^1.0.0" } }, "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g=="],
+
+    "giget": ["giget@3.3.2", "", { "bin": { "giget": "dist/cli.mjs" } }, "sha512-QvDrtEcSjwEUx0vzeY8TINwz3PVwAKs0xHYtHGSZfQ3V3ZMtUFFzW+ecUB4zB6a2ffHbXclNDafr/p/Z/kMUag=="],
 
     "git-raw-commits": ["git-raw-commits@5.0.1", "", { "dependencies": { "@conventional-changelog/git-client": "^2.6.0", "meow": "^13.0.0" }, "bin": { "git-raw-commits": "src/cli.js" } }, "sha512-Y+csSm2GD/PCSh6Isd/WiMjNAydu0VBiG9J7EdQsNA5P9uXvLayqjmTsNlK5Gs9IhblFZqOU0yid5Il5JPoLiQ=="],
 
@@ -721,9 +611,9 @@
 
     "negotiator": ["negotiator@1.1.0", "", { "dependencies": { "content-type": "^2.1.0" } }, "sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg=="],
 
-    "njava-agent": ["njava-agent@workspace:packages/java/agent"],
-
     "node-int64": ["node-int64@0.4.0", "", {}, "sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw=="],
+
+    "nypm": ["nypm@0.6.12", "", { "dependencies": { "citty": "^0.2.2", "pathe": "^2.0.3", "tinyexec": "^1.3.1" }, "bin": { "nypm": "./dist/cli.mjs" } }, "sha512-4AhWntz+ds/P5kz1rN25yGegTPYsO5ffOy+8S0TeuXKZrgjlmgcEBLA1xubzcP/dWX4zYfNybv4TQERlL9Z0LQ=="],
 
     "object-assign": ["object-assign@4.1.1", "", {}, "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg=="],
 
@@ -764,6 +654,8 @@
     "path-to-regexp": ["path-to-regexp@8.4.2", "", {}, "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA=="],
 
     "path-type": ["path-type@4.0.0", "", {}, "sha512-gDKb8aZMDeD/tZWs9P6+q0J9Mwkdl6xMV8TjnGP3qJVJ06bdMgkbBlLU8IdfOsIsFz2BW1rNVT3XuNEl8zPAvw=="],
+
+    "pathe": ["pathe@2.0.3", "", {}, "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 
@@ -925,14 +817,6 @@
 
     "exoproc-accessors/@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
-    "exoproc-jjit/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
-
-    "exoproc-mappings/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
-
-    "exoproc-nashorn/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
-
-    "exoproc-runtime/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
-
     "exoproc-utils/dotenv": ["dotenv@16.6.1", "", {}, "sha512-uBq4egWHTcTt33a72vpSG0z3HnPuIl6NqYcTrKEg2azoEyl2hpW0zqlxysq2pK9HlDIHyHyakeYaYnSAwd8bow=="],
 
     "express/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
@@ -941,7 +825,7 @@
 
     "negotiator/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 
-    "njava-agent/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
+    "nypm/tinyexec": ["tinyexec@1.6.0", "", {}, "sha512-0NVlXz0MHQ2c6UkCEgasj3w0M8hMj3KBF1Gy35yH0yJtOowfcoRj3pei9jZYJz5a4Z4MMLL/S7/5d2Tg0fX4Cw=="],
 
     "read-yaml-file/js-yaml": ["js-yaml@3.15.1", "", { "dependencies": { "argparse": "^1.0.7", "esprima": "^4.0.0" }, "bin": { "js-yaml": "bin/js-yaml.js" } }, "sha512-S99WuO3HlhO3XN41EtYUNl9zzXjoJx7QvmipxsJVxtCBT0YHEFy+iOJhjSvrmV12nYhWpZaM8lPHkJm0yUMbag=="],
 

@@ -782,27 +782,6 @@ export const STANDARD_EXOPROC_DEPS: PackageDep[] = [
     sha1: 'c87eb26c07bb923b6a04da3cbc31b49f64c0c59a',
     sha256: 'f03321188a1615d044314b1183dcd9a7ffda09286c31c369d109165d4892dcbb',
   },
-  {
-    name: 'ECJ 3.26.0 (Java 8)',
-    version: '3.26.0',
-    url: 'https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.26.0/ecj-3.26.0.jar',
-    target: 'deps/ecj-3.26.0.jar',
-    sha1: '4837be609a3368a0f7e7cf0dc1bdbc7fe94993de',
-  },
-  {
-    name: 'ECJ 3.46.100 (Java 17+)',
-    version: '3.46.100',
-    url: 'https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.46.100/ecj-3.46.100.jar',
-    target: 'deps/ecj-3.46.100.jar',
-    sha1: 'a06c482cdb8601a94328aae668c7236e3818fbe9',
-  },
-  {
-    name: 'Tiny-Remapper 0.14.1 (Fat)',
-    version: '0.14.1',
-    url: 'https://maven.fabricmc.net/net/fabricmc/tiny-remapper/0.14.1/tiny-remapper-0.14.1-fat.jar',
-    target: 'deps/tiny-remapper-0.14.1-fat.jar',
-    sha1: '0cae38cf0446be5f17f8cb58df8fdfac56aabcbd',
-  },
 ];
 
 /**
@@ -841,7 +820,6 @@ export function inspectDepChecksum(
   if (!foundPath) {
     const cwd = process.cwd();
     const candidateDirs = [
-      join(cwd, 'packages/java/jjit/deps'),
       join(cwd, 'packages/capstone/core/deps'),
       join(cwd, 'packages/exoproc/dist/deps'),
       join(cwd, 'packages/exoproc/dist'),

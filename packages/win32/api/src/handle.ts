@@ -97,9 +97,7 @@ export class Handle extends NativePointer {
           res = code;
           break;
         }
-        await (typeof Bun !== 'undefined'
-          ? Bun.sleep(1)
-          : new Promise((r) => setTimeout(r, 1)));
+        await Bun.sleep(1);
       }
       return res;
     }

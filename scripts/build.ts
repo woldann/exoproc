@@ -171,9 +171,7 @@ async function buildAll() {
         process.env.STANDALONE_BUNDLE === '1';
 
       const isSelfContained =
-        isStandaloneFlag &&
-        (basename(pkgPath) === 'exoproc-mcp' ||
-          basename(pkgPath) === 'exoproc');
+        isStandaloneFlag && basename(pkgPath) === 'exoproc';
 
       if (isSelfContained) {
         // Self-contained bundle for dev testing / single-file execution

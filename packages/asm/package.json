@@ -22,7 +22,6 @@
     "test": "bun test ../../tests/asm/assembler.test.ts"
   },
   "engines": {
-    "node": ">=18.0.0",
     "bun": ">=1.0.0"
   },
   "license": "MIT",
@@ -32,13 +31,13 @@
     "machine-code",
     "exoproc"
   ],
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git",
+    "url": "git+https://github.com/woldann/exoproc.git",
     "directory": "packages/asm"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   }
 }

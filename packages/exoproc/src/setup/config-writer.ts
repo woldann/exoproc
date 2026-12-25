@@ -15,16 +15,72 @@ export interface WriteConfigResult {
   backupPath?: string;
 }
 
+/**
+ * Strips `//` and `/* ... *\/` comments and trailing commas without touching
+ * content inside JSON string literals (e.g. URLs or Windows paths).
+ */
 function parseJsonc(content: string): any {
   if (!content || !content.trim()) return {};
-  // Strip block and line comments while preserving strings
-  const cleaned = content
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^\\:])\/\/.*$/gm, '$1')
-    .replace(/,\s*([}\]])/g, '$1')
-    .trim();
-  if (!cleaned) return {};
-  return JSON.parse(cleaned);
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i]!;
+    const next = content[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < content.length && content[i] !== '\n') i++;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (
+        i < content.length &&
+        !(content[i] === '*' && content[i + 1] === '/')
+      ) {
+        i++;
+      }
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  const cleaned = out.replace(/,\s*([}\]])/g, '$1').trim();
+  return cleaned ? JSON.parse(cleaned) : {};
+}
+
+function matchesCommand(
+  doc: any,
+  client: ClientDefinition,
+  command: string[],
+): boolean {
+  const args = command.slice(1).join(' ');
+  if (client.format === 'zed') {
+    const entry = doc?.context_servers?.exoproc;
+    return (
+      entry?.command?.path === command[0] &&
+      Array.isArray(entry?.command?.args) &&
+      entry.command.args.join(' ') === args
+    );
+  }
+  const entry = doc?.mcpServers?.exoproc;
+  return (
+    entry?.command === command[0] &&
+    Array.isArray(entry?.args) &&
+    entry.args.join(' ') === args
+  );
 }
 
 export function isClientConfigured(
@@ -36,26 +92,7 @@ export function isClientConfigured(
   try {
     const raw = readFileSync(configPath, 'utf8');
     if (!raw.trim()) return false;
-    const doc = parseJsonc(raw);
-    if (client.format === 'zed') {
-      const entry = doc?.context_servers?.exoproc;
-      if (!entry) return false;
-      const cmdPath = entry?.command?.path;
-      const cmdArgs = entry?.command?.args;
-      return (
-        cmdPath === command[0] &&
-        Array.isArray(cmdArgs) &&
-        cmdArgs.join(' ') === command.slice(1).join(' ')
-      );
-    } else {
-      const entry = doc?.mcpServers?.exoproc;
-      if (!entry) return false;
-      return (
-        entry.command === command[0] &&
-        Array.isArray(entry.args) &&
-        entry.args.join(' ') === command.slice(1).join(' ')
-      );
-    }
+    return matchesCommand(parseJsonc(raw), client, command);
   } catch {
     return false;
   }
@@ -69,7 +106,8 @@ export function updateClientConfig(
 ): WriteConfigResult {
   try {
     let doc: any = {};
-    if (existsSync(configPath)) {
+    const existed = existsSync(configPath);
+    if (existed) {
       const content = readFileSync(configPath, 'utf8');
       if (content.trim()) {
         try {
@@ -84,23 +122,20 @@ export function updateClientConfig(
       }
     }
 
-    if (isClientConfigured(client, configPath, command)) {
+    if (existed && matchesCommand(doc, client, command)) {
       return { path: configPath, status: 'already_current' };
     }
-
     if (dryRun) {
       return { path: configPath, status: 'configured' };
     }
 
-    // Ensure parent directory exists
     const dir = dirname(configPath);
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
 
-    // Create backup if file exists
     let backupPath: string | undefined;
-    if (existsSync(configPath)) {
+    if (existed) {
       backupPath = `${configPath}.exoproc.bak`;
       copyFileSync(configPath, backupPath);
     }
@@ -108,10 +143,7 @@ export function updateClientConfig(
     if (client.format === 'zed') {
       doc.context_servers = doc.context_servers || {};
       doc.context_servers.exoproc = {
-        command: {
-          path: command[0],
-          args: command.slice(1),
-        },
+        command: { path: command[0], args: command.slice(1) },
       };
     } else {
       doc.mcpServers = doc.mcpServers || {};
@@ -122,12 +154,7 @@ export function updateClientConfig(
     }
 
     writeFileSync(configPath, JSON.stringify(doc, null, 2) + '\n', 'utf8');
-
-    return {
-      path: configPath,
-      status: 'configured',
-      backupPath,
-    };
+    return { path: configPath, status: 'configured', backupPath };
   } catch (err: any) {
     return {
       path: configPath,

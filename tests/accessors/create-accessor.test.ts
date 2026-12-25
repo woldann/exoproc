@@ -14,7 +14,6 @@ import {
   createAccessorWithoutInit,
   createAccessorOptions,
 } from 'exoproc-accessors';
-import { findNJava } from 'bun-njava';
 import type { NThreadOptions } from 'bun-nthread';
 import { getGlobalDummyProcess } from 'exoproc-dummy';
 
@@ -344,30 +343,10 @@ describe('createAccessor + SyncStruct (level 2 / sharedMemory: true)', () => {
     }
   }, 30000);
 
-  test('njava: auto (default) detects absence of jvm.dll and skips attach', async () => {
-    const proc = getGlobalDummyProcess();
-    const memory = await createAccessor(proc.pid);
-    try {
-      expect(findNJava(memory)).toBeUndefined();
-    } finally {
-      await memory.deinit();
-    }
-  }, 30000);
-
-  test('njava: false explicitly skips njava attach', async () => {
-    const proc = getGlobalDummyProcess();
-    const memory = await createAccessor(proc.pid, { njava: false });
-    try {
-      expect(findNJava(memory)).toBeUndefined();
-    } finally {
-      await memory.deinit();
-    }
-  }, 30000);
-
-  test('njava: true forces attach and throws when jvm.dll is missing', async () => {
+  test('njava: true throws guidance error pointing to exoproc-java plugin', async () => {
     const proc = getGlobalDummyProcess();
     expect(createAccessor(proc.pid, { njava: true })).rejects.toThrow(
-      /jvm\.dll/,
+      /exoproc-java/,
     );
   }, 30000);
 });

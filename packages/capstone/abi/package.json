@@ -16,7 +16,6 @@
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0",
     "bun": ">=1.0.0"
   },
   "files": [
@@ -33,14 +32,14 @@
     "exoproc"
   ],
   "author": "Serkan",
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git",
+    "url": "git+https://github.com/woldann/exoproc.git",
     "directory": "packages/capstone/abi"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
     "bun-xffi": "^0.7.1"

@@ -18,8 +18,7 @@ export interface DoctorReport {
 export function runDoctor(): DoctorReport {
   const platform = process.platform;
   const arch = process.arch;
-  const bunVersion =
-    process.versions?.bun || 'not detected (running under Node.js)';
+  const bunVersion = process.versions?.bun || 'not detected';
   const messages: string[] = [];
 
   const ctx = createSetupContext();

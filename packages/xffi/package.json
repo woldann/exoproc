@@ -23,7 +23,6 @@
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0",
     "bun": ">=1.0.0"
   },
   "os": [
@@ -48,14 +47,14 @@
     "systems-instrumentation"
   ],
   "author": "Serkan",
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git",
+    "url": "git+https://github.com/woldann/exoproc.git",
     "directory": "packages/xffi"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   },
   "devDependencies": {
     "@types/bun": "latest"

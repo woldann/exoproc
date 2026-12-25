@@ -7,16 +7,14 @@
   },
   "include": ["src/**/*"],
   "references": [
-    { "path": "../exoproc-mcp" },
+    { "path": "../plugin-sdk" },
     { "path": "../win32/api" },
     { "path": "../xffi" },
     { "path": "../nthread" },
     { "path": "../minhook" },
     { "path": "../capstone/core" },
-    { "path": "../java/njava" },
     { "path": "../accessors" },
     { "path": "../ipc" },
-    { "path": "../runner" },
     { "path": "../asm" },
     { "path": "../utils" }
   ]

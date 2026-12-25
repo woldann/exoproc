@@ -1,11 +1,11 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.w0ldan/exoproc",
+  "name": "io.github.woldann/exoproc",
   "title": "Exoproc",
-  "description": "Native Windows x64 reverse engineering, thread hijacking, function redirection, memory inspection, and runtime instrumentation from your terminal or AI agent with one CLI and MCP server.",
-  "websiteUrl": "https://exoproc.woldan.me",
+  "description": "Native Windows x64 reverse engineering toolkit & AI MCP server (20 core tools for memory, MinHook, nthread, TinyCC JIT, Capstone, and screenshots).",
+  "websiteUrl": "https://github.com/woldann/exoproc",
   "repository": {
-    "url": "https://github.com/w0ldan/exoproc",
+    "url": "https://github.com/woldann/exoproc",
     "source": "github"
   },
   "version": "0.7.1",

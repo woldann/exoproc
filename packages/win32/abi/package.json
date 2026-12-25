@@ -20,7 +20,6 @@
     "build": "bun x tsc"
   },
   "engines": {
-    "node": ">=18.0.0",
     "bun": ">=1.0.0"
   },
   "devDependencies": {
@@ -34,13 +33,13 @@
     "ffi",
     "dll"
   ],
-  "homepage": "https://github.com/w0ldan/exoproc#readme",
+  "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w0ldan/exoproc.git",
+    "url": "git+https://github.com/woldann/exoproc.git",
     "directory": "packages/win32/abi"
   },
   "bugs": {
-    "url": "https://github.com/w0ldan/exoproc/issues"
+    "url": "https://github.com/woldann/exoproc/issues"
   }
 }

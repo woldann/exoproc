@@ -1,18 +1,7 @@
 import { Thread, Module } from 'bun-winapi';
-import { Kernel32Impl, type ISyncCallableMemoryAccessor } from 'bun-xffi';
+import type { ISyncCallableMemoryAccessor } from 'bun-xffi';
 import { CallThreadDiedError, NThread, type NThreadOptions } from 'bun-nthread';
 import { NShm } from 'bun-nshm';
-import {
-  attachNJava,
-  findNJava,
-  getNJava,
-  getReflection,
-  findReflection,
-  getJavaClass,
-  type NJavaAccessor,
-  type ReflectionBridge,
-  type ReflectedClass,
-} from 'bun-njava';
 import {
   HostAccessor,
   type HostAccessorSession,
@@ -22,32 +11,12 @@ import {
   IndirectNThreadHostAccessor,
   NThreadRaceAccessor,
 } from './indirect-nthread-host-accessor.js';
-import {
-  createStealthJavaAccessor,
-  spawnStealthWorkerThread,
-} from './stealth-java.js';
 
 export type { HostAccessorSession };
 
-export {
-  createStealthJavaAccessor,
-  spawnStealthWorkerThread,
-  attachNJava,
-  findNJava,
-  getNJava,
-  getReflection,
-  findReflection,
-  getJavaClass,
-  type NJavaAccessor,
-  type ReflectionBridge,
-  type ReflectedClass,
-};
-
-/** Policy for attaching Java/JVM reflection support ({@link NJavaAccessor}):
- * - `false`: Never attach njava.
- * - `true`: Always attach njava (throws if JVM / jvm.dll is not found).
- * - `'auto'`: Automatically detect if `jvm.dll` is loaded via `GetModuleHandleA` in the target process; if found, attach njava. Default: `'auto'`.
- * - `'stealth'`: Attaches via a temporary bootstrap accessor, spawns a dedicated worker thread in the target JVM (zero bytecode definitions), closes bootstrap accessor, and attaches directly and exclusively to the dedicated thread.
+/**
+ * Policy placeholder kept for compatibility. JVM attach moved to the
+ * standalone `exoproc-java` plugin repository.
  */
 export type JavaAttachOption = boolean | 'auto' | 'stealth';
 
@@ -293,20 +262,6 @@ export function createAccessorWithoutInit(
  * `idType`, `processAllThreadIds` included -- `NThreadRaceAccessor` never
  * surfaces to callers; see its own doc comment.
  */
-async function remoteGetModuleHandleA(
-  accessor: HostAccessor,
-  name: string,
-): Promise<bigint> {
-  const buf = Buffer.from(`${name}\0`);
-  const ptr = await accessor.alloc(buf.length);
-  try {
-    await accessor.write(ptr, buf);
-    return BigInt(await accessor.call(Kernel32Impl.GetModuleHandleA, ptr));
-  } finally {
-    await accessor.free(ptr).catch(() => {});
-  }
-}
-
 function isThreadDiedError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   return (
@@ -334,35 +289,11 @@ export async function createAccessor(
     accessor._options = opt;
     try {
       await accessor.init();
-
-      const njavaOpt = opt.njava ?? 'auto';
-      if (njavaOpt === true) {
-        await attachNJava(accessor);
-      } else if (njavaOpt === 'auto') {
-        try {
-          let hJvm = await remoteGetModuleHandleA(accessor, 'jvm.dll');
-          if (hJvm === 0n) {
-            const modules = Module.getModules(accessor.processId);
-            const isJavaLauncher = modules.some((m) =>
-              /java(\.exe|w\.exe|\.dll)/i.test(m.name),
-            );
-            if (isJavaLauncher) {
-              const deadline = Date.now() + 10000;
-              while (hJvm === 0n && Date.now() < deadline) {
-                await Bun.sleep(100);
-                hJvm = await remoteGetModuleHandleA(accessor, 'jvm.dll');
-              }
-            }
-          }
-          if (hJvm !== 0n) {
-            await attachNJava(accessor);
-          }
-        } catch (err) {
-          if (isThreadDiedError(err)) {
-            accessor.close();
-            throw err;
-          }
-        }
+      const njavaOpt = opt.njava ?? false;
+      if (njavaOpt === true || njavaOpt === 'stealth') {
+        throw new Error(
+          'JVM attach moved to the standalone "exoproc-java" plugin repo.',
+        );
       }
       return accessor;
     } catch (err) {
@@ -372,7 +303,9 @@ export async function createAccessor(
   };
 
   if (options.njava === 'stealth') {
-    return await createStealthJavaAccessor(id, options);
+    throw new Error(
+      'Stealth JVM attach moved to the standalone "exoproc-java" plugin repo.',
+    );
   }
 
   if (options.backend || options.idType === 'thread') {
@@ -525,13 +458,6 @@ export async function restoreAccessorFromSession(
         }
 
         await accessor.init();
-
-        const hasNJava =
-          session.pipeline?.some((p) => p.type === 'NJavaAccessor') ||
-          Boolean(baseOptions.njava);
-        if (hasNJava) {
-          await attachNJava(accessor);
-        }
 
         (accessor as any)._options = baseOptions;
         if (session.metadata) {

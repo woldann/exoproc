@@ -18,8 +18,8 @@ describe('exoproc CLI & setup', () => {
       'Dependencies must be an array',
     );
     assert.ok(
-      report.dependencies.length >= 2,
-      'Must inspect at least capstone and jjit deps',
+      report.dependencies.length >= 1,
+      'Must inspect at least capstone deps',
     );
     for (const dep of report.dependencies) {
       assert.ok(dep.name);

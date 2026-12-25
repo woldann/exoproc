@@ -398,11 +398,7 @@ export class NThread extends InittableMiddlewareAccessor {
       }
 
       spins++;
-      if (
-        spins >= 4 &&
-        typeof Bun !== 'undefined' &&
-        typeof Bun.sleepSync === 'function'
-      ) {
+      if (spins >= 4) {
         Bun.sleepSync(1);
       }
     }

@@ -31,7 +31,7 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
    Empowering AI coding agents to perform safe, autonomous function redirection by inspecting target process binaries, reading on-disk/in-memory code, disassembling epilogues/prologues, inferring calling conventions (`stdcall`, `fastcall`, `cdecl`, `win64`, `sysv64`, `aapcs64`), and verifying hook safety before applying detours.
 
 5. **Single Umbrella CLI & Runtime (`exoproc`):**
-   Direct consumers install a single package (`npm i -g exoproc` or `npx -y exoproc`). The umbrella package bundles and re-exports all underlying modular engines under clean namespaces (`nthread`, `minhook`, `winapi`, `darwinapi`, `pe`, `macho`, `asm`, `accessors`, `ipc`, `java`) and powers the 21-tool stdio Model Context Protocol (MCP) server.
+   Direct consumers run a single AOT binary (`exoproc.exe`) or install `exoproc` via Bun. The umbrella package bundles the core native engines (`nthread`, `minhook`, `winapi`, `asm`, `accessors`, `ipc`) and powers the 20-tool stdio Model Context Protocol (MCP) server, with optional plugins loaded dynamically via `exoproc-plugin-sdk`.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
@@ -42,8 +42,8 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
     ┌────────────────────────────────────┴────────────────────────────────────┐
     ▼                                                                         ▼
 ┌──────────────────────────┐                             ┌──────────────────────────┐
-│  MCP Server (stdio)      │                             │  Live Process Automation │
-│  exoproc-mcp (21 tools)  │                             │  exoproc-runner          │
+│  MCP Server (stdio)      │                             │  Dynamic Plugin Host     │
+│  packages/exoproc (20)   │                             │  exoproc-plugin-sdk      │
 └───────────┬──────────────┘                             └───────────┬──────────────┘
             │                                                        │
     ┌───────┴────────────────────────────────────────────────────────┴──────┐
@@ -69,7 +69,7 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
 │  [Shared Foundation & JVM Subsystems]                                            │
 │  ├── exoproc-accessors (Composite memcmp, memset, process caching)              │
 │  ├── exoproc-ipc (Named Pipe Hub, UNIX domain sockets, agent RPC)                │
-│  ├── bun-njava (JVM Reflection, dynamic proxies & in-process agent)              │
+│  ├── exoproc-plugin-sdk (Dynamic plugin host, requires ordering, installer)      │
 │  └── exoproc-utils (Binary cache, SHA-1/256 integrity, shared logging)          │
 └──────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -82,8 +82,8 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
 - [x] **5-Byte JMP Trampoline Detours (`bun-minhook`):** Disassembles prologues with Capstone, builds relative near trampolines, and provides 14-byte absolute far-detour relays.
 - [x] **C-to-Shellcode JIT Compilation (`bun-xffi`):** Dynamic in-memory compilation of C code into relocatable machine code using TinyCC (`cmachinecode`), with automatic Win32 symbol resolution.
 - [x] **Named Pipe IPC Hub (`exoproc-ipc`):** High-speed inter-process communication for diagnostics and agent RPC.
-- [x] **JVM Dynamic Instrumentation (`bun-njava`):** JNI reflection, Nashorn compatibility shims, in-process Java agent, and dynamic class proxies.
-- [x] **21-Tool Model Context Protocol Server (`exoproc-mcp`):** Native stdio MCP transport for Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
+- [x] **Dynamic Plugin SDK (`exoproc-plugin-sdk`):** Dependency-ordered plugin host, `giget` / SHA-256 tarball installer, remote catalogs, and scaffolding.
+- [x] **20-Tool Model Context Protocol Server (`packages/exoproc/src/mcp/`):** Native stdio MCP transport for Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
 - [x] **Ahead-Of-Time (AOT) Windows Binary:** Standalone `exoproc.exe` with API trimming (`--trim`) and smart zero-latency caching.
 
 ---
@@ -212,14 +212,14 @@ The following modules represent key architectural expansions designed for modula
 - [ ] Create `packages/formats/pe` (`bun-pe`) with memory stream reader, PE header parser, section loader, and export/import extractors.
 - [ ] Create `packages/formats/macho` (`bun-macho`) with Mach-O 64-bit load commands, segment parser, and symbol table reader.
 - [ ] Expose binary analysis APIs in umbrella package `exoproc` under `exoproc.pe` and `exoproc.macho`.
-- [ ] Register `inspect_binary`, `list_imports`, and `list_exports` tools in `packages/exoproc-mcp`.
+- [ ] Register `inspect_binary`, `list_imports`, and `list_exports` tools in `packages/exoproc/src/mcp/`.
 - [ ] Add unit test suites with real PE and Mach-O binary fixtures in `tests/formats/pe/` and `tests/formats/macho/`.
 
 ---
 
 ### [ ] Modül 4: Otonom AI Tersine Mühendislik ve Çağırma Kuralı (Calling Convention) Analizi
 
-**Target Packages:** `packages/formats/pe` (`bun-pe`), `packages/capstone/core` (`bun-capstone`), `packages/minhook` (`bun-minhook`), `packages/exoproc-mcp`  
+**Target Packages:** `packages/formats/pe` (`bun-pe`), `packages/capstone/core` (`bun-capstone`), `packages/minhook` (`bun-minhook`), `packages/exoproc`  
 **Purpose:** Enable autonomous AI coding agents to inspect live target processes, read and cross-reference on-disk binary code with in-memory state, infer calling conventions and parameter signatures from machine code epilogues/prologues, verify hook safety, and automatically construct reliable detour trampolines.
 
 #### Technical Specifications & Analysis Pipeline:
@@ -265,7 +265,7 @@ The following modules represent key architectural expansions designed for modula
 
 - [ ] Build `CallingConventionAnalyzer` in `bun-capstone` combining disassembler opcode stream with control-flow heuristics.
 - [ ] Implement `.pdata` function boundary and unwind code extractor in `bun-pe`.
-- [ ] Connect `analyze_function` tool to `packages/exoproc-mcp` providing structured AI output.
+- [ ] Connect `analyze_function` tool to `packages/exoproc/src/mcp/` providing structured AI output.
 - [ ] Implement automated signature-matching detour wrapper generator in `bun-minhook`.
 - [ ] Add integration test suite under `tests/analysis/convention.test.ts`.
 
