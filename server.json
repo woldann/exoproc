@@ -8,13 +8,13 @@
     "url": "https://github.com/woldann/exoproc",
     "source": "github"
   },
-  "version": "0.7.1",
+  "version": "0.8.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "exoproc",
-      "version": "0.7.1",
+      "version": "0.8.0",
       "runtimeHint": "bunx",
       "transport": {
         "type": "stdio"

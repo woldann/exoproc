@@ -103,7 +103,7 @@ export class PluginHost {
   private readonly context: ExoprocPluginContext;
 
   constructor(options: PluginHostOptions = {}) {
-    this.hostVersion = options.hostVersion ?? '0.7.1';
+    this.hostVersion = options.hostVersion ?? '0.8.0';
     this.configDir = options.configDir ?? getExoprocConfigDir();
     this.cacheDir = options.cacheDir ?? getExoprocCacheDir();
     this.logger = options.logger ?? defaultLogger;

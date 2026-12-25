@@ -27,7 +27,7 @@ async function main() {
   const { target, outfile } = parseArgs();
 
   const pkgJsonPath = join(EXOPROC_DIR, 'package.json');
-  let version = '0.7.1';
+  let version = '0.8.0';
   if (existsSync(pkgJsonPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));

@@ -1,6 +1,6 @@
 {
   "name": "bun-xffi",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Win32-optimized Cross-Process FFI foundation for Bun.",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -60,7 +60,7 @@
     "@types/bun": "latest"
   },
   "dependencies": {
-    "exoproc-utils": "^0.7.1",
+    "exoproc-utils": "^0.8.0",
     "win32-abi": "^0.7.1"
   }
 }

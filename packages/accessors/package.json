@@ -1,6 +1,6 @@
 {
   "name": "exoproc-accessors",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Advanced host and middleware accessors for bun-xffi — orchestrating HostAccessor family (redirector/bootstrap) plus concrete indirect-call, memset/memcmp, file-transfer, process-cache, machineCode-pool, and scanner middleware.",
   "main": "./dist/index.js",
   "exports": {
@@ -50,10 +50,10 @@
     "@types/bun": "latest"
   },
   "dependencies": {
-    "bun-xffi": "^0.7.1",
-    "bun-winapi": "^0.7.1",
-    "bun-nthread": "^0.7.1",
+    "bun-xffi": "^0.8.0",
+    "bun-winapi": "^0.8.0",
+    "bun-nthread": "^0.8.0",
     "bun-nshm": "^0.7.1",
-    "exoproc-utils": "^0.7.1"
+    "exoproc-utils": "^0.8.0"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "bun-nthread",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Non-invasive x64 Windows thread redirection library for Bun — delegate execution to existing threads without machineCode, remote allocation, or CreateRemoteThread.",
   "main": "./dist/index.js",
   "exports": {
@@ -47,8 +47,8 @@
     "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
-    "bun-winapi": "^0.7.1",
-    "bun-xffi": "^0.7.1",
-    "exoproc-utils": "^0.7.1"
+    "bun-winapi": "^0.8.0",
+    "bun-xffi": "^0.8.0",
+    "exoproc-utils": "^0.8.0"
   }
 }

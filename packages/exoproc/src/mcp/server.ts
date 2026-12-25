@@ -113,7 +113,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
   const server = new McpServer(
     {
       name: 'exoproc-mcp',
-      version: pkg.version || '0.7.1',
+      version: pkg.version || '0.8.0',
     },
     {
       capabilities: {
@@ -728,7 +728,7 @@ export function createMcpServer(
     return buildServerWithHost(options.host);
   }
   const host = new PluginHost({
-    hostVersion: pkg.version || '0.7.1',
+    hostVersion: pkg.version || '0.8.0',
     services: { 'exoproc.core': createCoreServices() },
   });
   host.initializeSync(options.plugins ?? getBundledPlugins());
@@ -749,7 +749,7 @@ export async function createMcpServerAsync(
   } = {},
 ): Promise<{ server: McpServer; host: PluginHost }> {
   const host = new PluginHost({
-    hostVersion: pkg.version || '0.7.1',
+    hostVersion: pkg.version || '0.8.0',
     services: { 'exoproc.core': createCoreServices() },
   });
   const basePlugins = options.plugins ?? getBundledPlugins();

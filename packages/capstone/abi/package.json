@@ -42,6 +42,6 @@
     "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
-    "bun-xffi": "^0.7.1"
+    "bun-xffi": "^0.8.0"
   }
 }

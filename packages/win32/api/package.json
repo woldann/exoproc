@@ -1,6 +1,6 @@
 {
   "name": "bun-winapi",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Ergonomic Win32 process and memory management API for Bun.",
   "main": "./dist/index.js",
   "exports": {
@@ -47,7 +47,7 @@
     "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
-    "bun-xffi": "^0.7.1",
-    "exoproc-utils": "^0.7.1"
+    "bun-xffi": "^0.8.0",
+    "exoproc-utils": "^0.8.0"
   }
 }

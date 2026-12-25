@@ -3,7 +3,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Zero-port Named Pipe and local socket IPC hub for Exoproc Java agents, TinyCC shellcode, and native process instrumentation.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -33,7 +33,7 @@
   ],
   "author": "Serkan",
   "dependencies": {
-    "exoproc-utils": "^0.7.1"
+    "exoproc-utils": "^0.8.0"
   },
   "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {
