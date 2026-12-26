@@ -228,22 +228,6 @@ function buildTests() {
 
   log.info('Building test suites into tests/dist/...');
 
-  function findFiles(dir: string, pattern: RegExp): string[] {
-    const results: string[] = [];
-    if (!existsSync(dir)) return results;
-    const entries = readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'dist' || entry.name === 'node_modules') continue;
-        results.push(...findFiles(fullPath, pattern));
-      } else if (pattern.test(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-    return results;
-  }
-
   function copyFixtures(srcDir: string, destDir: string) {
     if (!existsSync(srcDir)) return;
     const entries = readdirSync(srcDir, { withFileTypes: true });
@@ -275,14 +259,16 @@ function buildTests() {
         join(DIST_TESTS_DIR, 'setup.js'),
         '--target',
         'bun',
-        '--external',
-        '@aws-sdk/client-s3',
       ],
       { stdio: 'inherit' },
     );
   }
 
-  const testFiles = findFiles(TESTS_DIR, /\.test\.ts$/);
+  const testFiles = Array.from(
+    new Bun.Glob('**/*.test.ts').scanSync({ cwd: TESTS_DIR }),
+  )
+    .filter((rel) => !rel.startsWith('dist/') && !rel.includes('node_modules/'))
+    .map((rel) => join(TESTS_DIR, rel));
   for (const testFile of testFiles) {
     const relPath = testFile
       .slice(TESTS_DIR.length + 1)
@@ -291,16 +277,7 @@ function buildTests() {
 
     spawnSync(
       'bun',
-      [
-        'build',
-        testFile,
-        '--outfile',
-        outPath,
-        '--target',
-        'bun',
-        '--external',
-        '@aws-sdk/client-s3',
-      ],
+      ['build', testFile, '--outfile', outPath, '--target', 'bun'],
       { stdio: 'inherit' },
     );
   }

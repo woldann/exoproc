@@ -1,40 +1,27 @@
-import chalk from 'chalk';
+const useColor = () =>
+  !process.env.NO_COLOR &&
+  (typeof Bun !== 'undefined'
+    ? Bun.enableANSIColors
+    : Boolean(process.stdout.isTTY));
+
+const style = (codes: string, text: string) =>
+  useColor() ? `\x1b[${codes}m${text}\x1b[0m` : text;
 
 /**
- * ASCII-based logger for build scripts.
- * No font-icons used for maximum compatibility across all terminals.
+ * Zero-dependency ASCII logger for build scripts.
  */
 export const log = {
-  /** Information messages with a cyan label. */
-  info: (msg: string) => console.log(`${chalk.bgCyan.black(' INFO ')} ${msg}`),
-
-  /** Waiting/Progress messages with a blue label. */
-  wait: (msg: string) => console.log(`${chalk.bgBlue.black(' WAIT ')} ${msg}`),
-
-  /** Success messages with a green label. */
-  done: (msg: string) => console.log(`${chalk.bgGreen.black(' DONE ')} ${msg}`),
-
-  /** Warning messages with a yellow label. */
-  warn: (msg: string) =>
-    console.log(`${chalk.bgYellow.black(' WARN ')} ${msg}`),
-
-  /** Error messages with a red label. */
-  fail: (msg: string) => {
-    console.error(`${chalk.bgRed.black(' FAIL ')} ${chalk.red(msg)}`);
-  },
-
-  /** Bold highlight for important text. */
-  bold: (msg: string) => chalk.bold(msg),
-
-  /** Dimmed text for secondary information. */
-  dim: (msg: string) => chalk.dim(msg),
-
-  /** Empty line for spacing. */
+  info: (msg: string) => console.log(`${style('46;30', ' INFO ')} ${msg}`),
+  wait: (msg: string) => console.log(`${style('44;30', ' WAIT ')} ${msg}`),
+  done: (msg: string) => console.log(`${style('42;30', ' DONE ')} ${msg}`),
+  warn: (msg: string) => console.log(`${style('43;30', ' WARN ')} ${msg}`),
+  fail: (msg: string) =>
+    console.error(`${style('41;30', ' FAIL ')} ${style('31', msg)}`),
+  bold: (msg: string) => style('1', msg),
+  dim: (msg: string) => style('2', msg),
   line: (msg: string = '') => console.log(msg),
-
-  /** Section header with bold text and spacing. */
   section: (title: string) => {
-    console.log(`\n${chalk.cyan.bold(title)}`);
-    console.log(chalk.cyan(''.padStart(title.length, '─')));
+    console.log(`\n${style('1;36', title)}`);
+    console.log(style('36', ''.padStart(title.length, '─')));
   },
 };

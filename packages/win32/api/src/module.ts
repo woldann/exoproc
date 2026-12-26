@@ -1,4 +1,3 @@
-import { log } from './logger.js';
 import {
   NativePointer,
   NativeMemory,
@@ -20,18 +19,6 @@ import {
 } from './errors.js';
 import { ToolhelpSnapshot, ModuleEntry } from './snapshot.js';
 import { currentProcess } from './process.js';
-function getModuleLog() {
-  return log.add('Module');
-}
-
-const moduleLog = {
-  info: (m: string, d?: unknown) => getModuleLog().info(m, d),
-  warn: (m: string, d?: unknown) => getModuleLog().warn(m, d),
-  debug: (m: string, d?: unknown) => getModuleLog().debug(m, d),
-  error: (m: string, d?: unknown) => getModuleLog().error(m, d),
-  fatal: (m: string, d?: unknown) => getModuleLog().fatal(m, d),
-  trace: (m: string, d?: unknown) => getModuleLog().trace(m, d),
-};
 export const STATIC_MODULES: Record<string, string> = {
   ntdll: 'ntdll.dll',
   kernel32: 'kernel32.dll',
@@ -132,7 +119,6 @@ export class Module extends Handle {
         return this._staticCache[key];
       }
     }
-    moduleLog.debug(`Getting module handle for: ${name}`);
     const [buffer, getModuleHandle] = resolveEncoding(
       Kernel32Impl.GetModuleHandleA,
       Kernel32Impl.GetModuleHandleW,
@@ -150,7 +136,6 @@ export class Module extends Handle {
    * @param name Name or path of the module to load.
    */
   static load(name: string): Module {
-    moduleLog.debug(`Loading module: ${name}`);
     const [buffer, loadLibrary] = resolveEncoding(
       Kernel32Impl.LoadLibraryA,
       Kernel32Impl.LoadLibraryW,
@@ -182,7 +167,6 @@ export class Module extends Handle {
    */
   override async free(): Promise<boolean> {
     if (!this.isValid()) return false;
-    moduleLog.debug(`Freeing ${this}`);
     const success = Kernel32Impl.FreeLibrary(this.rawHandle as HMODULE);
     return !!success;
   }
@@ -242,8 +226,8 @@ export class Module extends Handle {
       try {
         const mod = Module.get(name);
         yield* mod.findPattern(pattern);
-      } catch (err) {
-        moduleLog.warn(`scan: Failed to process module ${name}: ${err}`);
+      } catch {
+        // Skip inaccessible or missing modules during scan
       }
     }
   }

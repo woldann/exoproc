@@ -3,6 +3,7 @@
   "version": "0.7.1",
   "description": "Runtime-neutral Win32 x64 DLL and function ABI manifests.",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,7 +21,7 @@
     "build": "bun x tsc"
   },
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "devDependencies": {
     "@types/bun": "latest"

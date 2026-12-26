@@ -5,9 +5,6 @@ import {
   type StubDescriptor,
   type StubScanRegion,
 } from 'bun-xffi';
-import { log } from './logger.js';
-
-const globalsLog = log.add('Globals');
 
 // ---------------------------------------------------------------------------
 // GeneralPurposeRegs
@@ -89,9 +86,6 @@ function getSystemRegions(): StubScanRegion[] {
       base: mod.base.address as bigint | number,
       size: mod.size,
     }));
-    globalsLog.debug(
-      `[Globals] Resolved ${_regions.length} system module regions`,
-    );
     return _regions;
   } catch {
     return [];

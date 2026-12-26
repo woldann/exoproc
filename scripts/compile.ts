@@ -11,20 +11,23 @@ function parseArgs() {
   const args = process.argv.slice(2);
   let target: string | undefined;
   let outfile: string | undefined;
+  let explain: string | undefined;
 
   for (const arg of args) {
     if (arg.startsWith('--target=')) {
       target = arg.slice('--target='.length);
     } else if (arg.startsWith('--outfile=')) {
       outfile = arg.slice('--outfile='.length);
+    } else if (arg === '--explain' || arg.startsWith('--explain=')) {
+      explain = arg;
     }
   }
 
-  return { target, outfile };
+  return { target, outfile, explain };
 }
 
 async function main() {
-  const { target, outfile } = parseArgs();
+  const { target, outfile, explain } = parseArgs();
 
   const pkgJsonPath = join(EXOPROC_DIR, 'package.json');
   const { version } = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
@@ -44,10 +47,11 @@ async function main() {
   const buildArgs: string[] = [
     'build',
     '--compile',
-    '--external',
-    '@aws-sdk/client-s3',
     '--define',
     'EXOPROC_AOT=true',
+    // Prevent tsconfig.json `paths` from pulling workspace `src/*` alongside `dist/*`
+    // (fixes 72 duplicated modules & split singletons inside the single binary).
+    '--tsconfig-raw={"compilerOptions":{}}',
   ];
 
   if (!target) {
@@ -58,6 +62,9 @@ async function main() {
       `Compiling native ${process.platform}-${process.arch} AOT binary with --aot --trim...`,
     );
     buildArgs.push('--aot', '--trim', '--aot-allow-code-from-disk');
+    if (explain) {
+      buildArgs.push(explain);
+    }
     const assets = [
       join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
       join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),

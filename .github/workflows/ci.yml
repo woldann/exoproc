@@ -25,13 +25,16 @@ jobs:
           bun-version: '1.5.0'
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun pm fetch && bun install --offline --frozen-lockfile
 
-      - name: Run lint (bun check)
-        run: bun run lint
+      - name: Run lint (bun lint)
+        run: bun run lint --quiet
 
       - name: Check formatting
         run: bun run format:check
+
+      - name: Check duplicate dependencies
+        run: bun dedupe --check
 
   typecheck:
     name: Build & Typecheck
@@ -47,7 +50,7 @@ jobs:
           bun-version: '1.5.0'
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun pm fetch && bun install --offline --frozen-lockfile
 
       - name: Build all packages
         run: bun run build
@@ -69,7 +72,7 @@ jobs:
           bun-version: '1.5.0'
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun pm fetch && bun install --offline --frozen-lockfile
 
       - name: Build all packages
         run: bun run build
@@ -91,7 +94,7 @@ jobs:
           bun-version: '1.5.0'
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun pm fetch && bun install --offline --frozen-lockfile
 
       - name: Run security audit
         run: bun audit

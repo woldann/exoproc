@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import zlib from 'node:zlib';
 import { Window } from 'bun-winapi';
 import { Gdi32Impl, User32Impl } from 'bun-xffi';
 
@@ -32,19 +31,6 @@ const EDIT_CHILD_CLASSES = [
   'RichEdit20W',
   'Scintilla',
 ];
-
-// Precomputed CRC32 table for fast PNG chunk encoding
-const PNG_CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c;
-  }
-  return table;
-})();
 
 function findEditChildHwnd(parentHwnd: bigint): bigint {
   for (const cls of EDIT_CHILD_CLASSES) {
@@ -134,69 +120,39 @@ async function resolveTargetWindowHwnd(options: {
   return 0n;
 }
 
-/**
- * Pure TypeScript BGRA to PNG encoder.
- */
-function makePngChunk(type: string, data: Buffer): Buffer {
-  const chunk = Buffer.alloc(8 + data.length + 4);
-  chunk.writeUInt32BE(data.length, 0);
-  chunk.write(type, 4, 4, 'ascii');
-  data.copy(chunk, 8);
-
-  let crc = 0xffffffff;
-  for (let i = 4; i < 8 + data.length; i++) {
-    const byte = chunk[i] ?? 0;
-    const tableVal = PNG_CRC_TABLE[(crc ^ byte) & 0xff] ?? 0;
-    crc = tableVal ^ (crc >>> 8);
-  }
-  crc = (crc ^ 0xffffffff) >>> 0;
-  chunk.writeUInt32BE(crc, 8 + data.length);
-  return chunk;
-}
-
-export function encodePng(
+function buildBmpBuffer(
   width: number,
   height: number,
   bgraBuffer: Buffer,
 ): Buffer {
-  const rowStride = 1 + width * 4;
-  const rawData = Buffer.alloc(height * rowStride);
+  const pixelBytes = bgraBuffer.length;
+  const bmp = Buffer.allocUnsafe(54 + pixelBytes);
+  bmp.write('BM', 0, 'ascii');
+  bmp.writeUInt32LE(bmp.length, 2);
+  bmp.writeUInt32LE(0, 6);
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(width, 18);
+  bmp.writeInt32LE(-height, 22); // top-down
+  bmp.writeUInt16LE(1, 26);
+  bmp.writeUInt16LE(32, 28);
+  bmp.writeUInt32LE(0, 30); // BI_RGB
+  bmp.writeUInt32LE(pixelBytes, 34);
+  bmp.fill(0, 38, 54);
+  bgraBuffer.copy(bmp, 54);
+  return bmp;
+}
 
-  for (let y = 0; y < height; y++) {
-    const rowOffset = y * rowStride;
-    rawData[rowOffset] = 0; // Filter Type 0 (None)
-    const srcRowOffset = y * width * 4;
-
-    for (let x = 0; x < width; x++) {
-      const srcIdx = srcRowOffset + x * 4;
-      const dstIdx = rowOffset + 1 + x * 4;
-      rawData[dstIdx] = bgraBuffer[srcIdx + 2] ?? 0; // R
-      rawData[dstIdx + 1] = bgraBuffer[srcIdx + 1] ?? 0; // G
-      rawData[dstIdx + 2] = bgraBuffer[srcIdx] ?? 0; // B
-      rawData[dstIdx + 3] = 255; // A (opaque)
-    }
-  }
-
-  const compressed = zlib.deflateSync(rawData, { level: 6 });
-  const signature = Buffer.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  ]);
-
-  const ihdrData = Buffer.alloc(13);
-  ihdrData.writeUInt32BE(width, 0);
-  ihdrData.writeUInt32BE(height, 4);
-  ihdrData[8] = 8; // 8 bits per channel
-  ihdrData[9] = 6; // Color type: RGBA (6)
-  ihdrData[10] = 0;
-  ihdrData[11] = 0;
-  ihdrData[12] = 0;
-
-  return Buffer.concat([
-    signature,
-    makePngChunk('IHDR', ihdrData),
-    makePngChunk('IDAT', compressed),
-    makePngChunk('IEND', Buffer.alloc(0)),
-  ]);
+/**
+ * Encodes a top-down 32-bit BGRA buffer to PNG via Bun 1.5's native `Bun.Image`.
+ */
+export async function encodePng(
+  width: number,
+  height: number,
+  bgraBuffer: Buffer,
+): Promise<Buffer> {
+  const bmp = buildBmpBuffer(width, height, bgraBuffer);
+  return Buffer.from(await new Bun.Image(bmp).png().bytes());
 }
 
 /**
@@ -283,7 +239,13 @@ export async function takeScreenshot(options: {
     }
   }
 
-  const bmi = Buffer.alloc(40);
+  const bmpBuffer = Buffer.allocUnsafe(54 + width * height * 4);
+  bmpBuffer.write('BM', 0, 'ascii');
+  bmpBuffer.writeUInt32LE(bmpBuffer.length, 2);
+  bmpBuffer.writeUInt32LE(0, 6);
+  bmpBuffer.writeUInt32LE(54, 10);
+  const bmi = bmpBuffer.subarray(14, 54);
+  bmi.fill(0);
   bmi.writeUInt32LE(40, 0);
   bmi.writeInt32LE(width, 4);
   bmi.writeInt32LE(-height, 8); // top-down
@@ -292,7 +254,7 @@ export async function takeScreenshot(options: {
   bmi.writeUInt32LE(0, 16);
   bmi.writeUInt32LE(width * height * 4, 20);
 
-  const pixelBuffer = Buffer.alloc(width * height * 4);
+  const pixelBuffer = bmpBuffer.subarray(54);
   Gdi.GetDIBits(hdcMem, hBitmap, 0, height, pixelBuffer, bmi, 0);
 
   Gdi.DeleteObject(hBitmap);
@@ -301,7 +263,7 @@ export async function takeScreenshot(options: {
     User32Impl.ReleaseDC(hwnd && hwnd !== 0n ? hwnd : 0n, hdcTarget);
   }
 
-  const pngBuffer = encodePng(width, height, pixelBuffer);
+  const pngBuffer = Buffer.from(await new Bun.Image(bmpBuffer).png().bytes());
   let outPath: string | undefined;
   if (options.outputPath) {
     outPath = resolve(process.cwd(), options.outputPath);

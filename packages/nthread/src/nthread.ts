@@ -35,9 +35,6 @@ import {
   CallThreadDiedError,
   WaitAbortedError,
 } from './errors.js';
-import { log } from './logger.js';
-
-const nthreadLog = log.add('NThread');
 
 export interface NThreadState {
   threadId: number;
@@ -491,10 +488,6 @@ export class NThread extends InittableMiddlewareAccessor {
       this.savedContext = this.ctx.clone();
 
       if (this.options.isParked) {
-        nthreadLog.debug(
-          `Thread ${this.tid} is already parked at 0x${this.savedContext.Rip.toString(16)}. Skipping jumpStub redirection.`,
-        );
-
         if (!this.isCallRspSet()) {
           const stackBegin = this.calcStackBegin();
           const callRsp = stackBegin - 136n;
@@ -517,10 +510,6 @@ export class NThread extends InittableMiddlewareAccessor {
       // Pre-set the jump register to point at spinStub
       this.setJumpStubReg(BigInt(stubs.spinStub.address));
 
-      nthreadLog.debug(
-        `Parking thread ${this.tid} at spinStub 0x${stubs.spinStub.address.toString(16)}...`,
-      );
-
       // call sets RIP = jumpStub, applies context, waits for spinStub
       await this.root.call(stubs.jumpStub as any);
 
@@ -529,30 +518,18 @@ export class NThread extends InittableMiddlewareAccessor {
       this.fetchContext();
 
       if (!this.isCallRspSet()) {
-        const baseRsp = BigInt(this.getContext().Rsp);
         const stackBegin = this.calcStackBegin();
         const callRsp = stackBegin - 136n;
-        nthreadLog.trace(
-          `[NThread.onInit] baseRsp: 0x${baseRsp.toString(16)}, stackBegin: 0x${stackBegin.toString(16)}, callRsp: 0x${callRsp.toString(16)}`,
-        );
 
         // Stage A: Write spinStub address at [callRsp + 48]
         this.setPushRetStubReg(BigInt(stubs.spinStub.address));
         this.setRSP(callRsp + 56n);
         await this.root.call(stubs.pushRetStub as any);
 
-        nthreadLog.trace(
-          `Stage A complete. callRsp: 0x${callRsp.toString(16)}`,
-        );
-
         // Stage B: Write addRsp28RetStub address at [callRsp]
         this.setPushRetStubReg(BigInt(stubs.addRsp28RetStub.address));
         this.setRSP(callRsp + 8n);
         await this.root.call(stubs.pushRetStub as any);
-
-        nthreadLog.trace(
-          `Stage B complete. callRsp: 0x${callRsp.toString(16)}`,
-        );
 
         this.callRsp = callRsp;
       }
@@ -632,37 +609,21 @@ export class NThread extends InittableMiddlewareAccessor {
 
       this.setJumpStubReg(BigInt(stubs.spinStub.address));
 
-      nthreadLog.debug(
-        `Parking thread ${this.tid} at spinStub 0x${stubs.spinStub.address.toString(16)}...`,
-      );
-
       this.root.callSync(stubs.jumpStub as any);
 
       this.fetchContext();
 
       if (!this.isCallRspSet()) {
-        const baseRsp = BigInt(this.getContext().Rsp);
         const stackBegin = this.calcStackBegin();
         const callRsp = stackBegin - 136n;
-        nthreadLog.trace(
-          `[NThread.onInitSync] baseRsp: 0x${baseRsp.toString(16)}, stackBegin: 0x${stackBegin.toString(16)}, callRsp: 0x${callRsp.toString(16)}`,
-        );
 
         this.setPushRetStubReg(BigInt(stubs.spinStub.address));
         this.setRSP(callRsp + 56n);
         this.root.callSync(stubs.pushRetStub as any);
 
-        nthreadLog.trace(
-          `Stage A complete. callRsp: 0x${callRsp.toString(16)}`,
-        );
-
         this.setPushRetStubReg(BigInt(stubs.addRsp28RetStub.address));
         this.setRSP(callRsp + 8n);
         this.root.callSync(stubs.pushRetStub as any);
-
-        nthreadLog.trace(
-          `Stage B complete. callRsp: 0x${callRsp.toString(16)}`,
-        );
 
         this.callRsp = callRsp;
       }
@@ -915,15 +876,6 @@ export class NThread extends InittableMiddlewareAccessor {
       ctx.Rsp = this.callRsp;
     }
 
-    nthreadLog.trace(
-      `[call] BEFORE target: 0x${targetAddr.toString(16)}, RIP: 0x${BigInt(ctx.Rip).toString(16)}, RSP: 0x${BigInt(ctx.Rsp).toString(16)}, RCX: 0x${BigInt(ctx.Rcx).toString(16)}, RDX: 0x${BigInt(ctx.Rdx).toString(16)}`,
-    );
-    if (this.debug) {
-      nthreadLog.debug(
-        `[call] BEFORE target: 0x${targetAddr.toString(16)}, RIP: 0x${BigInt(ctx.Rip).toString(16)}, RSP: 0x${BigInt(ctx.Rsp).toString(16)}, RCX: 0x${BigInt(ctx.Rcx).toString(16)}, RDX: 0x${BigInt(ctx.Rdx).toString(16)}`,
-      );
-    }
-
     this.setContext(ctx);
     this.applyContext();
     this.resumeThread();
@@ -959,20 +911,11 @@ export class NThread extends InittableMiddlewareAccessor {
     const finalContext = this.getContext();
     const finalRsp = BigInt(finalContext.Rsp);
     const finalRax = BigInt(finalContext.Rax);
-    const finalRip = BigInt(finalContext.Rip);
-    nthreadLog.trace(
-      `[call] AFTER target: 0x${targetAddr.toString(16)}, RIP: 0x${finalRip.toString(16)}, RSP: 0x${finalRsp.toString(16)}, RAX: 0x${finalRax.toString(16)}`,
-    );
-    if (this.debug) {
-      nthreadLog.debug(
-        `[call] AFTER target: 0x${targetAddr.toString(16)}, RIP: 0x${finalRip.toString(16)}, RSP: 0x${finalRsp.toString(16)}, RAX: 0x${finalRax.toString(16)}`,
-      );
-    }
 
     if (this.isExpectedRspSet()) {
       const expectedRsp = this.expectedRsp;
       if (finalRsp !== expectedRsp) {
-        nthreadLog.warn(
+        console.warn(
           `Stack mismatch after call! Expected RSP: 0x${expectedRsp.toString(16)}, Actual: 0x${finalRsp.toString(16)}`,
         );
       }
@@ -1155,7 +1098,7 @@ export class NThread extends InittableMiddlewareAccessor {
     if (this.isExpectedRspSet()) {
       const expectedRsp = this.expectedRsp;
       if (finalRsp !== expectedRsp) {
-        nthreadLog.warn(
+        console.warn(
           `Stack mismatch after call! Expected RSP: 0x${expectedRsp.toString(16)}, Actual: 0x${finalRsp.toString(16)}`,
         );
       }

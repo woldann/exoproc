@@ -1,14 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
-import { downloadTemplate } from 'giget';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   getGlobalPluginsConfigPath,
   getGlobalPluginsDir,
@@ -185,12 +177,61 @@ function isInsideDir(baseDir: string, targetPath: string): boolean {
   return target.startsWith(`${base}${sep}`);
 }
 
+function resolveGitTarball(spec: string): { url: string; subdir: string } {
+  const hashIdx = spec.indexOf('#');
+  const rawBase = hashIdx >= 0 ? spec.slice(0, hashIdx) : spec;
+  const ref = hashIdx >= 0 ? spec.slice(hashIdx + 1) || 'HEAD' : 'HEAD';
+  const match = rawBase.match(/^(gh|github|gitlab|bitbucket):(.+)$/i);
+  if (!match) {
+    throw new Error(
+      `Unsupported git plugin spec "${spec}". Use gh:owner/repo[/subdir][#ref], gitlab:owner/repo, or bitbucket:owner/repo.`,
+    );
+  }
+  const provider = match[1]!.toLowerCase();
+  const parts = match[2]!.split('/').filter(Boolean);
+  if (parts.length < 2) {
+    throw new Error(`Invalid git plugin spec "${spec}": expected owner/repo.`);
+  }
+  const [owner, repo, ...subParts] = parts;
+  const subdir = subParts.join('/');
+  const encodedRef = encodeURIComponent(ref);
+  if (provider === 'gitlab') {
+    return {
+      url: `https://gitlab.com/${owner}/${repo}/-/archive/${encodedRef}/${repo}-${encodedRef}.tar.gz`,
+      subdir,
+    };
+  }
+  if (provider === 'bitbucket') {
+    return {
+      url: `https://bitbucket.org/${owner}/${repo}/get/${encodedRef}.tar.gz`,
+      subdir,
+    };
+  }
+  return {
+    url: `https://codeload.github.com/${owner}/${repo}/tar.gz/${encodedRef}`,
+    subdir,
+  };
+}
+
+async function downloadGitTemplate(
+  spec: string,
+  opts: { dir: string; force?: boolean },
+): Promise<{ dir: string }> {
+  const { url, subdir } = resolveGitTarball(spec);
+  return downloadAndExtractTarball(url, {
+    dir: opts.dir,
+    force: opts.force,
+    subdir,
+  });
+}
+
 export async function downloadAndExtractTarball(
   url: string,
   opts: {
     dir: string;
     sha256?: string;
     force?: boolean;
+    subdir?: string;
     fetchImpl?: typeof fetch;
   },
 ): Promise<{ dir: string; sha256: string }> {
@@ -218,40 +259,46 @@ export async function downloadAndExtractTarball(
   }
   mkdirSync(opts.dir, { recursive: true });
 
-  const tmpArchive = join(
-    tmpdir(),
-    `exoproc-plugin-${Date.now()}-${actualSha.slice(0, 8)}.tar.gz`,
-  );
-  writeFileSync(tmpArchive, bytes);
-  try {
-    const proc = Bun.spawn(
-      ['tar', '-xzf', tmpArchive, '-C', opts.dir, '--strip-components=1'],
-      { stdout: 'ignore', stderr: 'pipe' },
-    );
-    const stderr =
-      proc.stderr && typeof proc.stderr !== 'number'
-        ? await new Response(proc.stderr).text()
-        : '';
-    const code = await proc.exited;
-    if (code !== 0) {
-      // Retry without --strip-components=1 for flat release tarballs
-      const retry = Bun.spawn(['tar', '-xzf', tmpArchive, '-C', opts.dir], {
-        stdout: 'ignore',
-        stderr: 'pipe',
-      });
-      const retryErr =
-        retry.stderr && typeof retry.stderr !== 'number'
-          ? await new Response(retry.stderr).text()
-          : '';
-      const retryCode = await retry.exited;
-      if (retryCode !== 0) {
-        throw new Error(
-          `Failed to extract tarball "${url}": ${(retryErr || stderr).trim() || `tar exit ${retryCode}`}`,
-        );
-      }
+  const archive = new Bun.Archive(bytes);
+  const files = await archive.files();
+  const entries = Array.from(files.entries());
+
+  // Mirror `tar --strip-components=1` when every file shares one top-level folder.
+  let stripPrefix = '';
+  if (entries.length > 0) {
+    const firstSegs = entries.map(([name]) => {
+      const normalized = name.replace(/^\.\//, '').replace(/\\/g, '/');
+      const idx = normalized.indexOf('/');
+      return idx > 0 ? normalized.slice(0, idx + 1) : '';
+    });
+    const candidate = firstSegs[0] ?? '';
+    if (candidate && firstSegs.every((seg) => seg === candidate)) {
+      stripPrefix = candidate;
     }
-  } finally {
-    rmSync(tmpArchive, { force: true });
+  }
+
+  const subPrefix = opts.subdir
+    ? `${opts.subdir.replace(/^\/+|\/+$/g, '').replace(/\\/g, '/')}/`
+    : '';
+
+  for (const [rawName, file] of entries) {
+    const normalized = rawName.replace(/^\.\//, '').replace(/\\/g, '/');
+    let relPath =
+      stripPrefix && normalized.startsWith(stripPrefix)
+        ? normalized.slice(stripPrefix.length)
+        : normalized;
+    if (subPrefix) {
+      if (!relPath.startsWith(subPrefix)) continue;
+      relPath = relPath.slice(subPrefix.length);
+    }
+    if (!relPath || relPath.endsWith('/')) continue;
+
+    const targetPath = resolve(opts.dir, relPath);
+    if (!isInsideDir(opts.dir, targetPath)) {
+      throw new Error(`Unsafe tarball entry path "${rawName}" in "${url}"`);
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    await Bun.write(targetPath, file);
   }
 
   return { dir: opts.dir, sha256: actualSha };
@@ -471,11 +518,9 @@ export async function installPlugin(
             force: true,
             silent,
           })
-        : await downloadTemplate(spec, {
+        : await downloadGitTemplate(spec, {
             dir: targetDir,
             force: true,
-            forceClean: Boolean(options.force),
-            silent,
           });
       installDir = res.dir;
       manifest = readManifest(installDir);
@@ -658,11 +703,9 @@ export async function updatePlugins(
           silent,
         });
       } else {
-        await downloadTemplate(entry.source, {
+        await downloadGitTemplate(entry.source, {
           dir: targetDir,
           force: true,
-          forceClean: true,
-          silent,
         });
       }
     }

@@ -269,7 +269,6 @@ ${retType} ${name}(${paramStr}) {
 ${sym.source}
 }
 void ${name}_end() {}
-unsigned long long ${name}_ptr() { return (unsigned long long)${name}; }
 int ${name}_len() { return (int)((char*)${name}_end - (char*)${name}); }
 `);
     }
@@ -280,7 +279,6 @@ int ${name}_len() { return (int)((char*)${name}_end - (char*)${name}); }
       returns: mapToBunFFIType(sym.returns || 'void'),
     } as FFIFunction;
 
-    ccSymbols[`${name}_ptr`] = { args: [], returns: 'ptr' };
     ccSymbols[`${name}_len`] = { args: [], returns: 'i32' };
   }
 
@@ -300,14 +298,13 @@ int ${name}_len() { return (int)((char*)${name}_end - (char*)${name}); }
 
     const resultSymbols: any = {};
     for (const [name, sym] of Object.entries(symbols)) {
-      // Extract metadata using the injected helper functions
-      const addr = (compiledLibrary.symbols as any)[`${name}_ptr`]() as Pointer;
+      // Bun 1.4.4+ exposes the real C function address directly on cc() symbols via `.ptr`.
+      const symHandle = (compiledLibrary.symbols as any)[name];
+      const addr = symHandle.ptr as Pointer;
       const size = (compiledLibrary.symbols as any)[`${name}_len`]() as number;
 
       // Extract the natively generated callable function from Bun's FFI directly
-      const callable = (compiledLibrary.symbols as any)[
-        name
-      ] as CallableFunction;
+      const callable = symHandle as CallableFunction;
 
       // Read bytes directly from memory using toArrayBuffer
       const bytesArray = new Uint8Array(toArrayBuffer(addr, 0, size));
@@ -332,6 +329,7 @@ int ${name}_len() { return (int)((char*)${name}_end - (char*)${name}); }
     const content = readFileSync(tmpFile, 'utf8');
     throw new Error(
       `JIT Compilation failed: ${e}\n\nGenerated Source:\n${content}`,
+      { cause: e },
     );
   } finally {
     try {

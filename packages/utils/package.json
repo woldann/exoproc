@@ -1,7 +1,7 @@
 {
   "name": "exoproc-utils",
   "version": "0.8.0",
-  "description": "Simple file-based logger for the Exoproc ecosystem",
+  "description": "Zero-dependency shared errors, cache paths, address access map, and binary dependency downloader for Exoproc.",
   "main": "./dist/index.js",
   "bin": {
     "exoproc-deps": "dist/cli.js"
@@ -15,7 +15,7 @@
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "files": [
     "dist",
@@ -24,9 +24,10 @@
   "license": "MIT",
   "keywords": [
     "exoproc",
-    "logger",
-    "winston",
-    "file-logging"
+    "utils",
+    "errors",
+    "cache",
+    "downloader"
   ],
   "author": "Serkan",
   "homepage": "https://github.com/woldann/exoproc#readme",
@@ -38,14 +39,5 @@
   "bugs": {
     "url": "https://github.com/woldann/exoproc/issues"
   },
-  "dependencies": {
-    "@clack/prompts": "^1.8.1",
-    "@t3-oss/env-core": "^0.11.1",
-    "dotenv": "^16.6.1",
-    "picocolors": "^1.1.1",
-    "unzipper": "^0.12.3",
-    "winston": "^3.19.0",
-    "winston-daily-rotate-file": "^5.0.0",
-    "zod": "^3.24.1"
-  }
+  "dependencies": {}
 }
