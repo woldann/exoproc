@@ -23,8 +23,10 @@
       "dependencies": {
         "bun-nshm": "^0.7.1",
         "bun-nthread": "^0.8.0",
+        "bun-thunks": "^0.1.0",
         "bun-winapi": "^0.8.0",
         "bun-xffi": "^0.8.0",
+        "exoproc-ipc": "^0.8.0",
         "exoproc-utils": "^0.8.0",
       },
       "devDependencies": {
@@ -123,6 +125,14 @@
         "giget": "^3.3.2",
         "nypm": "^0.6.12",
         "zod": "^3.24.1",
+      },
+    },
+    "packages/thunks": {
+      "name": "bun-thunks",
+      "version": "0.1.0",
+      "dependencies": {
+        "bun-xffi": "^0.8.0",
+        "exoproc-asm": "^0.7.1",
       },
     },
     "packages/utils": {
@@ -324,6 +334,8 @@
     "bun-nshm": ["bun-nshm@workspace:packages/nshm"],
 
     "bun-nthread": ["bun-nthread@workspace:packages/nthread"],
+
+    "bun-thunks": ["bun-thunks@workspace:packages/thunks"],
 
     "bun-types": ["bun-types@1.3.14", "", { "dependencies": { "@types/node": "*" } }, "sha512-4N0ig0fEomHt5R0KCFWjovxow98rIoRwKolrYdCcknNwMekCXRnWEUvgu5soYV8QXtVsrUD8B95MBOZGPvr6KQ=="],
 
