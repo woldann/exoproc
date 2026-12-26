@@ -133,6 +133,7 @@
       "dependencies": {
         "bun-xffi": "^0.8.0",
         "exoproc-asm": "^0.7.1",
+        "exoproc-utils": "^0.8.0",
       },
     },
     "packages/utils": {

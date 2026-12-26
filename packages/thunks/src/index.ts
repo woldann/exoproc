@@ -24,11 +24,15 @@ export {
   packCallArgs,
 } from './call.js';
 export {
+  clearProcessThunkRegistry,
   createAccessorMemoryAdapter,
   getThunkRegistry,
   installMachineCode,
+  registerGlobalPrebound,
+  registerModulePrebound,
   registerMachineCode,
   ThunkRegistry,
+  type ThunkRegistryOptions,
 } from './registry.js';
 export {
   encodeFarRelay,

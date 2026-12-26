@@ -22,6 +22,8 @@ import {
   packCallArgs,
   pivotJmpRegThunk,
   pivotPushRetThunk,
+  registerGlobalPrebound,
+  registerModulePrebound,
   retImmThunk,
   retThunk,
   spinThunk,
@@ -29,6 +31,7 @@ import {
   type ThunkDef,
   type ThunkMemoryAdapter,
 } from 'bun-thunks';
+import { AddressAccessMap } from 'exoproc-utils';
 import {
   buildCallBytes,
   buildCaptureAdapterThunkBytes,
@@ -568,5 +571,76 @@ describe('bun-thunks: defineThunk graph & auto-linking', () => {
 
     await h2.release();
     expect(registry.stats().allocated).toBe(0);
+  });
+
+  test('shares global gadgets across PIDs, isolates private allocs, and chains import resolvers', async () => {
+    const accessMap = new AddressAccessMap();
+    const memA = createMockMemory(0x1000_0000n);
+    const memB = createMockMemory(0x2000_0000n);
+    const regA = new ThunkRegistry(memA.adapter, { processId: 101, accessMap });
+    const regB = new ThunkRegistry(memB.adapter, { processId: 202, accessMap });
+
+    // Global system-DLL gadget visible to BOTH PID 101 and PID 202 (0B alloc)
+    registerGlobalPrebound('ret:plain', 0x7ff8_0010_0001n, accessMap);
+    expect((await regA.load(retThunk())).address).toBe(0x7ff8_0010_0001n);
+    expect((await regB.load(retThunk())).address).toBe(0x7ff8_0010_0001n);
+    expect(memA.allocCount).toBe(0);
+    expect(memB.allocCount).toBe(0);
+
+    // Private alloc in PID 101 is NOT visible to PID 202
+    const spin = spinThunk();
+    const spinA = await regA.load(spin);
+    expect(regA.getAddress(spin.key)).toBe(spinA.address);
+    expect(regB.getAddress(spin.key)).toBeUndefined();
+    const spinB = await regB.load(spin);
+    expect(spinB.address).not.toBe(spinA.address);
+    expect(memA.allocCount).toBe(1);
+    expect(memB.allocCount).toBe(1);
+
+    // Non-clobbering chained import resolvers
+    regA.useImportResolver((s) => (s === 'a!fn' ? 0xaaaabbbbn : undefined));
+    regA.useImportResolver((s) => (s === 'b!fn' ? 0xccccddddn : undefined));
+    const twoImports = defineThunk('graph:two_imports', (t) => {
+      const a = t.import('a!fn');
+      const b = t.import('b!fn');
+      t.callImport(a);
+      t.callImport(b);
+      t.exit(retThunk());
+    });
+    const hImp = await regA.load(twoImports);
+    const impBytes = memA.allocations.get(hImp.address)!;
+    const impView = new DataView(impBytes.buffer);
+    const slotA = 6 + impView.getInt32(2, true);
+    const slotB = 12 + impView.getInt32(8, true);
+    expect(impView.getBigUint64(slotA, true)).toBe(0xaaaabbbbn);
+    expect(impView.getBigUint64(slotB, true)).toBe(0xccccddddn);
+
+    await hImp.release();
+    await spinA.release();
+    await spinB.release();
+    expect(accessMap.find(spin.key, 101)).toBeUndefined();
+    expect(accessMap.find(spin.key, 202)).toBeUndefined();
+
+    // Module-scoped gadget (e.g. user32.dll): reused ONLY in PIDs where loaded!
+    registerModulePrebound(
+      'transfer:spin',
+      0x7ff8_9999_0001n,
+      'user32.dll',
+      accessMap,
+    );
+    accessMap.setProcessModules(101, [
+      'ntdll.dll',
+      'kernel32.dll',
+      'user32.dll',
+    ]);
+    accessMap.setProcessModules(202, ['ntdll.dll', 'kernel32.dll']);
+    const spin101 = await regA.load(spin);
+    const spin202 = await regB.load(spin);
+    expect(spin101.address).toBe(0x7ff8_9999_0001n);
+    expect(spin101.prebound).toBe(true);
+    expect(spin202.address).not.toBe(0x7ff8_9999_0001n);
+    expect(spin202.prebound).toBe(false);
+    await spin101.release();
+    await spin202.release();
   });
 });

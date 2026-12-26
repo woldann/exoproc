@@ -1,3 +1,4 @@
+import { AddressAccessMap, globalAddressAccess } from 'exoproc-utils';
 import {
   createCFunction,
   createPendingMachineCode,
@@ -55,14 +56,56 @@ function byteHexKey(bytes: readonly number[] | Uint8Array): string {
  *   shared dependencies are never freed while a caller still references them.
  * - Honors optional `near` (±2GB) constraints for `rel32` jumps/calls.
  */
+export interface ThunkRegistryOptions {
+  /** Target process ID used to scope entries in the shared `AddressAccessMap`. */
+  readonly processId?: number;
+  /** Optional custom `AddressAccessMap` (defaults to `globalAddressAccess`). */
+  readonly accessMap?: AddressAccessMap<unknown>;
+}
+
+/**
+ * Registers a gadget residing inside a specific DLL/module (e.g. `'user32.dll'`,
+ * `'kernel32.dll'`). Only PIDs verified to have that module loaded will reuse
+ * it — preventing crashes in processes where that DLL is absent.
+ */
+export function registerModulePrebound(
+  key: string,
+  address: AddressLike | bigint,
+  moduleName: string,
+  accessMap: AddressAccessMap<unknown> = globalAddressAccess,
+): void {
+  accessMap.grantModule(key, toBigIntAddress(address), moduleName);
+}
+
+/**
+ * Registers a system-DLL gadget as globally accessible across every process ID.
+ * Prefer `registerModulePrebound(...)` unless the module is guaranteed loaded
+ * in every target process.
+ */
+export function registerGlobalPrebound(
+  key: string,
+  address: AddressLike | bigint,
+  accessMap: AddressAccessMap<unknown> = globalAddressAccess,
+): void {
+  accessMap.grantGlobal(key, toBigIntAddress(address));
+}
+
 export class ThunkRegistry {
   private readonly entries = new Map<string, ThunkEntry>();
   private readonly logicalIndex = new Map<string, string[]>();
   private readonly inFlight = new Map<string, Promise<ThunkEntry>>();
   private readonly gadgetResolvers: ThunkGadgetResolver[] = [];
-  private importResolver?: ThunkImportResolver;
+  private readonly importResolvers: ThunkImportResolver[] = [];
+  public readonly processId?: number;
+  public readonly accessMap: AddressAccessMap<unknown>;
 
-  constructor(private readonly memory: ThunkMemoryAdapter) {}
+  constructor(
+    private readonly memory: ThunkMemoryAdapter,
+    options: ThunkRegistryOptions = {},
+  ) {
+    this.processId = options.processId;
+    this.accessMap = options.accessMap ?? globalAddressAccess;
+  }
 
   /**
    * Registers an automatic gadget resolver (e.g. a system-DLL `Stub` scanner).
@@ -70,13 +113,20 @@ export class ThunkRegistry {
    * gadgets are cached with zero remote allocation.
    */
   public useResolver(resolver: ThunkGadgetResolver): this {
-    this.gadgetResolvers.push(resolver);
+    if (!this.gadgetResolvers.includes(resolver)) {
+      this.gadgetResolvers.push(resolver);
+    }
     return this;
   }
 
-  /** Registers the resolver used for `t.import('module!Symbol')` slots. */
+  /**
+   * Appends a resolver for `t.import('module!Symbol')` slots (non-clobbering:
+   * multiple resolvers are queried in registration order).
+   */
   public useImportResolver(resolver: ThunkImportResolver): this {
-    this.importResolver = resolver;
+    if (!this.importResolvers.includes(resolver)) {
+      this.importResolvers.push(resolver);
+    }
     return this;
   }
 
@@ -128,7 +178,11 @@ export class ThunkRegistry {
   }
 
   public has(key: string): boolean {
-    return (this.logicalIndex.get(key)?.length ?? 0) > 0;
+    if ((this.logicalIndex.get(key)?.length ?? 0) > 0) return true;
+    return (
+      this.processId !== undefined &&
+      this.accessMap.find(key, this.processId) !== undefined
+    );
   }
 
   /**
@@ -141,7 +195,18 @@ export class ThunkRegistry {
   ): bigint | undefined {
     const nearAddr = near !== undefined ? toBigIntAddress(near) : undefined;
     const hit = this.findMatchingEntry(key, nearAddr);
-    return hit?.address;
+    if (hit) return hit.address;
+    if (this.processId !== undefined) {
+      const shared = this.accessMap.find(
+        key,
+        this.processId,
+        nearAddr !== undefined
+          ? (e) => isWithinRel32(nearAddr, e.address)
+          : undefined,
+      );
+      if (shared) return shared.address;
+    }
+    return undefined;
   }
 
   public stats(): ThunkRegistryStats {
@@ -213,6 +278,9 @@ export class ThunkRegistry {
     this.logicalIndex.clear();
     this.inFlight.clear();
     for (const entry of owned.reverse()) {
+      if (this.processId !== undefined) {
+        this.accessMap.revoke(entry.logicalKey, entry.address, this.processId);
+      }
       await this.memory.free(entry.address);
     }
   }
@@ -267,6 +335,9 @@ export class ThunkRegistry {
 
   private removeEntryRecord(entry: ThunkEntry): void {
     this.entries.delete(entry.storageKey);
+    if (this.processId !== undefined && !entry.prebound) {
+      this.accessMap.revoke(entry.logicalKey, entry.address, this.processId);
+    }
     const bucket = this.logicalIndex.get(entry.logicalKey);
     if (!bucket) return;
     const idx = bucket.indexOf(entry.storageKey);
@@ -299,6 +370,21 @@ export class ThunkRegistry {
 
     const existing = this.findMatchingEntry(def.key, near);
     if (existing) return existing;
+
+    // Check shared AddressAccessMap (global system DLL gadgets or shared regions).
+    if (this.processId !== undefined) {
+      const shared = this.accessMap.find(
+        def.key,
+        this.processId,
+        near !== undefined ? (e) => isWithinRel32(near, e.address) : undefined,
+      );
+      if (shared) {
+        return this.registerPrebound(def.key, shared.address, {
+          kind: def.kind,
+          size: def.size ?? def.bytes?.length ?? 0,
+        });
+      }
+    }
 
     // Consult registered gadget resolvers before allocating anything.
     for (const resolver of this.gadgetResolvers) {
@@ -395,18 +481,25 @@ export class ThunkRegistry {
       if (declaredImports && declaredImports.length > 0) {
         for (const spec of declaredImports) {
           if (resolvedImports.has(spec)) continue;
-          if (!this.importResolver) {
+          if (this.importResolvers.length === 0) {
             throw new Error(
               `Thunk "${def.key}" requires import "${spec}", but no import resolver is configured (call registry.useImportResolver(...) or pass options.imports).`,
             );
           }
-          const addr = await this.importResolver(spec);
-          if (addr === undefined) {
+          let resolved: bigint | undefined;
+          for (const resolver of this.importResolvers) {
+            const addr = await resolver(spec);
+            if (addr !== undefined) {
+              resolved = addr;
+              break;
+            }
+          }
+          if (resolved === undefined) {
             throw new Error(
               `Failed to resolve import "${spec}" required by thunk "${def.key}"`,
             );
           }
-          resolvedImports.set(spec, addr);
+          resolvedImports.set(spec, resolved);
         }
       }
 
@@ -454,6 +547,9 @@ export class ThunkRegistry {
         refCount: 0,
       };
       this.recordEntry(entry);
+      if (this.processId !== undefined) {
+        this.accessMap.grant(def.key, allocatedAddress, this.processId);
+      }
       return entry;
     } catch (error) {
       if (allocatedAddress !== undefined) {
@@ -498,17 +594,47 @@ const accessorRegistries = new WeakMap<
   ICallableMemoryAccessor,
   ThunkRegistry
 >();
+const processRegistries = new Map<number, ThunkRegistry>();
 
-/** Returns the singleton `ThunkRegistry` scoped to `accessor`. */
+/**
+ * Returns the `ThunkRegistry` scoped to `accessor.processId` when available
+ * (so multiple accessors targeting the same PID share installed thunks while
+ * different PIDs remain strictly isolated). Falls back to per-accessor scoping
+ * when `processId` is unset.
+ */
 export function getThunkRegistry(
   accessor: ICallableMemoryAccessor,
 ): ThunkRegistry {
+  const pid = (accessor as { processId?: number }).processId;
+  if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+    let registry = processRegistries.get(pid);
+    if (!registry) {
+      registry = new ThunkRegistry(createAccessorMemoryAdapter(accessor), {
+        processId: pid,
+      });
+      processRegistries.set(pid, registry);
+    }
+    return registry;
+  }
+
   let registry = accessorRegistries.get(accessor);
   if (!registry) {
     registry = new ThunkRegistry(createAccessorMemoryAdapter(accessor));
     accessorRegistries.set(accessor, registry);
   }
   return registry;
+}
+
+/**
+ * Clears the cached `ThunkRegistry` and `AddressAccessMap` entries for a PID
+ * (call when a target process exits to prevent stale reuse after PID recycling).
+ */
+export function clearProcessThunkRegistry(
+  pid: number,
+  accessMap: AddressAccessMap<unknown> = globalAddressAccess,
+): void {
+  processRegistries.delete(pid);
+  accessMap.revokePid(pid);
 }
 
 type MachineCodeSignature = [CTypeOrString, CTypeOrString[]];

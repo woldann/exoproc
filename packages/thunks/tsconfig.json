@@ -5,5 +5,9 @@
     "rootDir": "./src"
   },
   "include": ["src/**/*"],
-  "references": [{ "path": "../asm" }, { "path": "../xffi" }]
+  "references": [
+    { "path": "../asm" },
+    { "path": "../xffi" },
+    { "path": "../utils" }
+  ]
 }
