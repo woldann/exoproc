@@ -1,8 +1,4 @@
-import {
-  cimport,
-  type CImportSymbol,
-  type CImportLibrarySymbols,
-} from '../cimport.js';
+import { type CImportSymbol, type CImportLibrarySymbols } from '../cimport.js';
 import { createCFunction } from '../cfunction.js';
 import { resolveAddress } from '../ffi.js';
 import { type AddressLike } from '../pointer.js';
@@ -23,28 +19,23 @@ export function load<F extends Record<string, CImportSymbol>>(options: {
   dll: string;
   dllFuncs: F;
 }): CImportLibrarySymbols<F> {
-  if (process.platform === 'win32') {
-    const hModule = Kernel32Impl.LoadLibraryW(options.dll);
-    if (!hModule || Number(hModule) === 0) {
-      throw new Error(`LoadLibraryW failed for ${options.dll}`);
-    }
-
-    const symbols: any = {};
-    for (const [name, sym] of Object.entries(options.dllFuncs)) {
-      const procAddr = Kernel32Impl.GetProcAddress(hModule, name);
-      if (!procAddr || Number(procAddr) === 0) {
-        throw new Error(`GetProcAddress failed for symbol ${name}`);
-      }
-      symbols[name] = createCFunction(procAddr, [
-        sym.returns ?? 'void',
-        [...(sym.args ?? [])],
-      ]);
-    }
-    return symbols as CImportLibrarySymbols<F>;
-  } else {
-    const lib = cimport(options.dllFuncs, { library: [options.dll] });
-    return lib.symbols;
+  const hModule = Kernel32Impl.LoadLibraryW(options.dll);
+  if (!hModule || Number(hModule) === 0) {
+    throw new Error(`LoadLibraryW failed for ${options.dll}`);
   }
+
+  const symbols: any = {};
+  for (const [name, sym] of Object.entries(options.dllFuncs)) {
+    const procAddr = Kernel32Impl.GetProcAddress(hModule, name);
+    if (!procAddr || Number(procAddr) === 0) {
+      throw new Error(`GetProcAddress failed for symbol ${name}`);
+    }
+    symbols[name] = createCFunction(procAddr, [
+      sym.returns ?? 'void',
+      [...(sym.args ?? [])],
+    ]);
+  }
+  return symbols as CImportLibrarySymbols<F>;
 }
 
 /**

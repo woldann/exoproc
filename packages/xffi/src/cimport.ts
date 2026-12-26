@@ -140,43 +140,38 @@ void* ${name}_ptr() { return unwrap_thunk((void*)${name}); }
   const generatedDefFiles: string[] = [];
   const libsToLink: string[] = [];
 
-  if (process.platform === 'win32') {
-    for (const lib of libs) {
-      if (opts.knownToLinker) {
-        libsToLink.push(lib);
-      } else {
-        // Generate a temporary .def file
-        const dllName = lib.toLowerCase().endsWith(suffix)
-          ? lib
-          : `${lib}${suffix}`;
-        const dllBase = dllName.substring(
-          Math.max(dllName.lastIndexOf('\\'), dllName.lastIndexOf('/')) + 1,
-        );
-        const defContent = [
-          `LIBRARY ${dllBase}`,
-          `EXPORTS`,
-          ...Object.keys(symbols),
-        ].join('\n');
+  for (const lib of libs) {
+    if (opts.knownToLinker) {
+      libsToLink.push(lib);
+    } else {
+      // Generate a temporary .def file
+      const dllName = lib.toLowerCase().endsWith(suffix)
+        ? lib
+        : `${lib}${suffix}`;
+      const dllBase = dllName.substring(
+        Math.max(dllName.lastIndexOf('\\'), dllName.lastIndexOf('/')) + 1,
+      );
+      const defContent = [
+        `LIBRARY ${dllBase}`,
+        `EXPORTS`,
+        ...Object.keys(symbols),
+      ].join('\n');
 
-        const safeLib = lib.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const defFile = join(
-          tmpdir(),
-          `xffi-def-${safeLib}-${randomBytes(4).toString('hex')}.def`,
-        );
-        writeFileSync(defFile, defContent);
-        process.on('exit', () => {
-          try {
-            unlinkSync(defFile);
-          } catch (e) {
-            /* ignore */
-          }
-        });
-        generatedDefFiles.push(defFile);
-      }
+      const safeLib = lib.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const defFile = join(
+        tmpdir(),
+        `xffi-def-${safeLib}-${randomBytes(4).toString('hex')}.def`,
+      );
+      writeFileSync(defFile, defContent);
+      process.on('exit', () => {
+        try {
+          unlinkSync(defFile);
+        } catch (e) {
+          /* ignore */
+        }
+      });
+      generatedDefFiles.push(defFile);
     }
-  } else {
-    // On non-Windows platforms, we link standard way (or generate dummies)
-    libsToLink.push(...libs);
   }
 
   const dummySymbols = new Set<string>();
@@ -235,8 +230,8 @@ void* ${name}_ptr() { return unwrap_thunk((void*)${name}); }
           Object.keys(symbols),
         );
       }
-    } else if (libsToLink.length > 0 || process.platform !== 'win32') {
-      // Fallback for missing platform libraries (e.g. Windows libraries on Linux/macOS)
+    } else if (libsToLink.length > 0) {
+      // Fallback when a system library fails to link symbols directly
       for (const k of Object.keys(symbols)) {
         dummySymbols.add(k);
       }

@@ -1,3 +1,5 @@
 bun run typecheck
-bun run test
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) bun run test ;;
+esac
 

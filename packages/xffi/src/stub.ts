@@ -256,12 +256,6 @@ export function registerStub(
   // Eager background scan
   (async () => {
     try {
-      if (typeof process !== 'undefined' && process.platform !== 'win32') {
-        _ready = true;
-        _readyResolve();
-        return;
-      }
-
       const regions = options?.regions;
 
       if (regions && regions.length > 0) {

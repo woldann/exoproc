@@ -81,9 +81,6 @@ let _regions: StubScanRegion[] | undefined;
 function getSystemRegions(): StubScanRegion[] {
   if (_regions) return _regions;
   try {
-    if (typeof process !== 'undefined' && process.platform !== 'win32') {
-      return [];
-    }
     _regions = [
       Native.Module.ntdll,
       Native.Module.kernel32,

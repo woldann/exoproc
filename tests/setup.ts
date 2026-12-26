@@ -1,9 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { readdirSync, existsSync, readFileSync } from 'node:fs';
 import { afterAll } from 'bun:test';
-import { plugin } from 'bun';
 
 // ESM compatibility for __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -13,79 +11,6 @@ const repoRoot =
   path.basename(__dirname) === 'dist'
     ? path.resolve(__dirname, '..', '..')
     : path.resolve(__dirname, '..');
-
-// Automatic platform detection for test suites:
-// Each test suite directory (under tests/ or tests/dist/) corresponds directly to
-// a package name in packages/. If running on Linux (or any non-win32 platform),
-// check if the package being tested is Windows-only ("os": ["win32"]).
-// If so, gracefully intercept and skip its tests without unhandled native errors.
-if (process.platform !== 'win32') {
-  const packagesDir = path.join(repoRoot, 'packages');
-
-  const isWindowsOnly = (pkgName: string): boolean => {
-    const pkgJsonPath = path.join(packagesDir, pkgName, 'package.json');
-    if (!existsSync(pkgJsonPath)) return false;
-    try {
-      const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
-      if (
-        Array.isArray(pkgJson.os) &&
-        pkgJson.os.includes('win32') &&
-        !pkgJson.os.includes('linux')
-      ) {
-        return true;
-      }
-      if (
-        pkgJson.dependencies?.['bun-winapi'] ||
-        pkgJson.dependencies?.['bun-xffi']
-      ) {
-        return true;
-      }
-    } catch {}
-    return false;
-  };
-
-  const winOnlyPackages: string[] = [];
-  if (existsSync(packagesDir)) {
-    for (const entry of readdirSync(packagesDir)) {
-      if (isWindowsOnly(entry)) {
-        winOnlyPackages.push(entry);
-      }
-    }
-  }
-
-  if (winOnlyPackages.length > 0) {
-    const escaped = winOnlyPackages.map((p) =>
-      p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-    );
-    const filterRegex = new RegExp(
-      `(?:tests[\\\\/]dist|tests)[\\\\/](${escaped.join('|')})[\\\\/].*\\.(?:test|spec)\\.[jt]s$`,
-    );
-
-    plugin({
-      name: 'platform-test-skipper',
-      setup(build) {
-        build.onLoad({ filter: filterRegex }, (args) => {
-          const normalized = args.path.replace(/\\/g, '/');
-          // `cli.test.ts` and `thunks.test.ts` only exercise cross-platform logic.
-          if (
-            normalized.endsWith('/exoproc/cli.test.ts') ||
-            normalized.endsWith('/exoproc/cli.test.js') ||
-            normalized.endsWith('/thunks/thunks.test.ts') ||
-            normalized.endsWith('/thunks/thunks.test.js')
-          ) {
-            return undefined;
-          }
-          const match = normalized.match(/(?:tests\/dist|tests)\/([^/]+)\//);
-          const pkg = match ? match[1] : 'unknown';
-          return {
-            contents: `import { test } from 'bun:test';\ntest.skip('[SKIP] Package "${pkg}" is Windows-only, skipping on ${process.platform}', () => {});\n`,
-            loader: args.path.endsWith('.ts') ? 'ts' : 'js',
-          };
-        });
-      },
-    });
-  }
-}
 
 // Load test-specific environment variables if dotenv exists
 try {

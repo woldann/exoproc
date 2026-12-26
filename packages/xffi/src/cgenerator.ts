@@ -219,7 +219,7 @@ export function generateCImportsJit(
               .join(', ');
             const retType = mapFFITypeToC(cfnObj.returns || 'void');
             const isDummy = dummySymbols ? dummySymbols.has(name) : false;
-            if (process.platform === 'win32' || !isDummy) {
+            if (!isDummy) {
               externs.push(`extern ${retType} ${name}(${paramStr});`);
             } else {
               externs.push(
