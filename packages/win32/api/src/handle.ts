@@ -30,12 +30,7 @@ export class Handle extends NativePointer {
     return true;
   }
 
-  /** Self-reference for backwards compatibility — Handle IS the pointer. */
-  get handle(): this {
-    return this;
-  }
-
-  /** Raw koffi HANDLE for use in Win32 API calls. */
+  /** Raw Win32 HANDLE for use in Win32 API calls. */
   get rawHandle(): HANDLE {
     const addr = BigInt(this.address);
     return (addr < 0n ? addr & 0xffffffffffffffffn : addr) as HANDLE;

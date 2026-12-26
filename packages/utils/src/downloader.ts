@@ -12,7 +12,7 @@ import { rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { inflateRawSync } from 'node:zlib';
 import { getCacheDir } from './cache.js';
 
@@ -174,25 +174,10 @@ export function downloadFileSync(url: string, destPath: string): void {
   const execPath = process.execPath;
   if (execPath) {
     const base = basename(execPath).toLowerCase();
-    const args =
-      base.includes('node') || base.includes('bun')
-        ? ['-e', dlScript]
-        : ['__internal_download', url, destPath];
+    const args = base.includes('bun')
+      ? ['-e', dlScript]
+      : ['__internal_download', url, destPath];
     if (runDownloadSubprocess(execPath, args, destPath)) return;
-  }
-
-  for (const bin of ['bun', 'node']) {
-    if (runDownloadSubprocess(bin, ['-e', dlScript], destPath)) return;
-  }
-
-  try {
-    execSync(`curl -fsSL -o "${destPath}" "${url}"`, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120000,
-    });
-    if (existsSync(destPath) && statSync(destPath).size > 0) return;
-  } catch {
-    // Fall through to error
   }
 
   throw new Error(`Synchronous download failed for ${url}`);
@@ -548,23 +533,6 @@ export function inspectDepChecksum(
     if (existsSync(cachedPath)) {
       foundPath = cachedPath;
       source = 'cache';
-    }
-  }
-
-  if (!foundPath) {
-    const cwd = process.cwd();
-    for (const dir of [
-      join(cwd, 'packages/capstone/core/deps'),
-      join(cwd, 'packages/exoproc/dist/deps'),
-      join(cwd, 'packages/exoproc/dist'),
-      join(cwd, 'deps'),
-    ]) {
-      const candidate = join(dir, filename);
-      if (existsSync(candidate)) {
-        foundPath = candidate;
-        source = 'local';
-        break;
-      }
     }
   }
 
