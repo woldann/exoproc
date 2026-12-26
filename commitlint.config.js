@@ -35,6 +35,7 @@ export default {
         'utils',
         'simulate',
         'asm',
+        'thunks',
         'ipc',
         'plugin-sdk',
         'runner',
