@@ -218,15 +218,15 @@ async function buildAll() {
 }
 
 /**
- * Compiles all test suites into dist-tests/ for fast, pre-bundled test execution.
+ * Compiles all test suites into tests/dist/ for fast, pre-bundled test execution.
  */
 function buildTests() {
   const TESTS_DIR = join(ROOT_DIR, 'tests');
-  const DIST_TESTS_DIR = join(ROOT_DIR, 'dist-tests');
+  const DIST_TESTS_DIR = join(TESTS_DIR, 'dist');
 
   if (!existsSync(TESTS_DIR)) return;
 
-  log.info('Building test suites into dist-tests/...');
+  log.info('Building test suites into tests/dist/...');
 
   function findFiles(dir: string, pattern: RegExp): string[] {
     const results: string[] = [];

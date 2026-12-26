@@ -9,13 +9,17 @@ import { plugin } from 'bun';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const repoRoot =
+  path.basename(__dirname) === 'dist'
+    ? path.resolve(__dirname, '..', '..')
+    : path.resolve(__dirname, '..');
+
 // Automatic platform detection for test suites:
-// Each test suite directory (under tests/ or dist-tests/) corresponds directly to
+// Each test suite directory (under tests/ or tests/dist/) corresponds directly to
 // a package name in packages/. If running on Linux (or any non-win32 platform),
 // check if the package being tested is Windows-only ("os": ["win32"]).
 // If so, gracefully intercept and skip its tests without unhandled native errors.
 if (process.platform !== 'win32') {
-  const repoRoot = path.resolve(__dirname, '..');
   const packagesDir = path.join(repoRoot, 'packages');
 
   const isWindowsOnly = (pkgName: string): boolean => {
@@ -54,7 +58,7 @@ if (process.platform !== 'win32') {
       p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
     );
     const filterRegex = new RegExp(
-      `(?:dist-tests|tests)[\\\\/](${escaped.join('|')})[\\\\/].*\\.(?:test|spec)\\.[jt]s$`,
+      `(?:tests[\\\\/]dist|tests)[\\\\/](${escaped.join('|')})[\\\\/].*\\.(?:test|spec)\\.[jt]s$`,
     );
 
     plugin({
@@ -62,14 +66,16 @@ if (process.platform !== 'win32') {
       setup(build) {
         build.onLoad({ filter: filterRegex }, (args) => {
           const normalized = args.path.replace(/\\/g, '/');
-          // `cli.test.ts` only exercises cross-platform setup/doctor/catalog logic.
+          // `cli.test.ts` and `thunks.test.ts` only exercise cross-platform logic.
           if (
             normalized.endsWith('/exoproc/cli.test.ts') ||
-            normalized.endsWith('/exoproc/cli.test.js')
+            normalized.endsWith('/exoproc/cli.test.js') ||
+            normalized.endsWith('/thunks/thunks.test.ts') ||
+            normalized.endsWith('/thunks/thunks.test.js')
           ) {
             return undefined;
           }
-          const match = normalized.match(/(?:dist-tests|tests)\/([^/]+)\//);
+          const match = normalized.match(/(?:tests\/dist|tests)\/([^/]+)\//);
           const pkg = match ? match[1] : 'unknown';
           return {
             contents: `import { test } from 'bun:test';\ntest.skip('[SKIP] Package "${pkg}" is Windows-only, skipping on ${process.platform}', () => {});\n`,
@@ -84,7 +90,7 @@ if (process.platform !== 'win32') {
 // Load test-specific environment variables if dotenv exists
 try {
   const dotenv = await import('dotenv');
-  dotenv.default?.config?.({ path: path.resolve(__dirname, '.env') });
+  dotenv.default?.config?.({ path: path.join(repoRoot, 'tests', '.env') });
 } catch {}
 
 // Java/Minecraft test fixtures moved to standalone `exoproc-java` and `exoproc-minecraft` repos.
@@ -102,7 +108,7 @@ const configuredLogDir = process.env.EXOPROC_LOG_DIR;
 process.env.EXOPROC_LOG_DIR =
   configuredLogDir && path.isAbsolute(configuredLogDir)
     ? configuredLogDir
-    : path.resolve(__dirname, '..', configuredLogDir ?? 'logs');
+    : path.resolve(repoRoot, configuredLogDir ?? 'logs');
 
 // exoproc-dummy's DummyProcess spawns via a de-elevated CreateProcessAsUserA
 // by default (see packages/dummy/src/dummy.ts) -- the real, intended

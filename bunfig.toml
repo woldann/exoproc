@@ -1,4 +1,4 @@
 [test]
 root = "./tests"
-preload = ["./dist-tests/setup.js"]
+preload = ["./tests/dist/setup.js"]
 timeout = 30000
