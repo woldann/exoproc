@@ -265,12 +265,6 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe(
           'Custom path to save the session JSON file (defaults to temp dir)',
         ),
-      njava: z
-        .union([z.boolean(), z.enum(['auto', 'stealth'])])
-        .optional()
-        .describe(
-          'Deprecated: JVM attach moved to the standalone exoproc-java plugin.',
-        ),
     },
     async (args) => {
       const { openAccessor } = await import('./tools/session.js');

@@ -1101,7 +1101,7 @@ export class HostAccessor extends InittableMiddlewareAccessor {
   }
 
   /**
-   * Sets custom session metadata (e.g. process name, window title, attached JVM info).
+   * Sets custom session metadata (e.g. process name, window title, plugin info).
    */
   setSessionMetadata(key: string, value: any): this {
     this._sessionMetadata[key] = value;

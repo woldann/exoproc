@@ -278,7 +278,7 @@ function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
     get(_target, prop) {
       if (prop === 'processId') return pid;
       // Only expose real accessor methods so `resolveScope()` probes (e.g.
-      // `getJavaSync`, `isLocal`, `then`) never trigger a locked-context error.
+      // `isLocal`, `then`) never trigger a locked-context error.
       if (typeof prop !== 'string' || !HOOK_PROXY_METHODS.has(prop)) {
         return undefined;
       }

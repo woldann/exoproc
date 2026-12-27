@@ -148,7 +148,7 @@ export function runOnSync<T>(
 /**
  * Executes a code snippet or function within the ambient accessor context.
  * All Win32 API functions, libraries, memory, accessor references, and optional
- * Java/print helpers are directly in scope as bare local variables.
+ * print helpers are directly in scope as bare local variables.
  */
 export async function execute<T = unknown>(
   accessor: IMemoryAccessor,

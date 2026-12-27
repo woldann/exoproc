@@ -188,52 +188,19 @@ describe('xffi runner and ambient Win32 symbols', () => {
     assert.equal(logs[0], 'Hello 123 456n {"foo":"bar"}');
   });
 
-  it('exposes Java and java proxy when java option is provided', async () => {
-    const { acc } = createMockAccessor();
-
-    const mockJava = {
-      type: (cls: string) => ({
-        $className: cls,
-        isMockClass: true,
-      }),
-    };
-
-    const res = await execute(
-      acc,
-      `
-        print("Resolving Java class...");
-        const StringCls = Java.type("java.lang.String");
-        const SystemCls = java.lang.System;
-        return { StringCls, SystemCls };
-      `,
-      {
-        java: mockJava,
-      },
-    );
-
-    assert.deepEqual(res, {
-      StringCls: { $className: 'java.lang.String', isMockClass: true },
-      SystemCls: { $className: 'java.lang.System', isMockClass: true },
-    });
-  });
-
-  it('allows hybrid execution combining Win32 API calls and Java in the same block', async () => {
+  it('allows hybrid execution combining Win32 API calls and custom globals', async () => {
     const { acc, calls } = createMockAccessor();
     const logs: string[] = [];
 
-    const mockJava = {
-      type: (cls: string) => ({
-        $className: cls,
-        currentTimeMillis: () => 1700000000n,
-      }),
+    const mockPlugin = {
+      now: () => 1700000000n,
     };
 
     const res = await execute<{ time: bigint; hModule: bigint }>(
       acc,
       `
-        const System = Java.type("java.lang.System");
-        const time = System.currentTimeMillis();
-        print("Java time:", time);
+        const time = plugin.now();
+        print("Plugin time:", time);
 
         // Win32 call in the same scope:
         const hModule = await GetModuleHandle("kernel32.dll");
@@ -242,7 +209,7 @@ describe('xffi runner and ambient Win32 symbols', () => {
         return { time, hModule };
       `,
       {
-        java: mockJava,
+        globals: { plugin: mockPlugin },
         onLog: (l) => logs.push(l),
       },
     );
@@ -251,7 +218,7 @@ describe('xffi runner and ambient Win32 symbols', () => {
     assert.equal(res.hModule, 0x1234n);
     assert.equal(calls.length, 1); // GetModuleHandle was routed to acc.call
     assert.equal(logs.length, 2);
-    assert.equal(logs[0], 'Java time: 1700000000n');
+    assert.equal(logs[0], 'Plugin time: 1700000000n');
   });
 
   it('exposes all C-style Win32 #define constants, structs, macros, and type helpers globally in execute', async () => {

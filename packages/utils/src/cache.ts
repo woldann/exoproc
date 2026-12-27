@@ -60,19 +60,11 @@ export function getRealTempDir(subpath?: string): string {
 }
 
 /**
- * Returns the standard cache directory for compiled Java agents and mappings.
+ * Returns the standard cache directory for compiled plugin agents and mappings.
  * e.g. ~/.cache/exoproc/agents
  */
 export function getAgentCacheDir(): string {
   return getCacheDir('agents');
-}
-
-/**
- * Returns the standard path to the daemon runtime state file.
- * e.g. ~/.cache/exoproc/.exoproc-daemon.json
- */
-export function getDaemonStatePath(): string {
-  return join(getCacheDir(), '.exoproc-daemon.json');
 }
 
 /**

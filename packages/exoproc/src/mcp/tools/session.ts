@@ -9,7 +9,6 @@ export interface OpenAccessorOptions {
   pid: number;
   sharedMemory?: boolean;
   savePath?: string;
-  njava?: boolean | 'auto' | 'stealth';
 }
 
 export interface OpenAccessorResult {
@@ -30,7 +29,6 @@ export interface ActiveSessionEntry {
   threadId?: number;
   accessor: HostAccessor;
   openedAt: number;
-  savedArgs: any[];
 }
 
 export type SessionCloseHook = (
@@ -39,7 +37,6 @@ export type SessionCloseHook = (
 ) => Promise<void> | void;
 
 let activeSession: ActiveSessionEntry | null = null;
-let globalSavedArgs: any[] = [];
 const closeHooks: SessionCloseHook[] = [];
 
 /** Registers a cleanup hook invoked before an accessor session closes. */
@@ -49,24 +46,6 @@ export function onSessionClose(hook: SessionCloseHook): void {
 
 export function setActiveSession(session: ActiveSessionEntry | null): void {
   activeSession = session;
-}
-
-export function getSessionSavedArgs(): any[] {
-  const current = getActiveSession();
-  if (current) {
-    if (!current.savedArgs) current.savedArgs = [];
-    return current.savedArgs;
-  }
-  return globalSavedArgs;
-}
-
-export function setSessionSavedArgs(args: any[]): void {
-  const current = getActiveSession();
-  if (current) {
-    current.savedArgs = Array.isArray(args) ? args : [args];
-  } else {
-    globalSavedArgs = Array.isArray(args) ? args : [args];
-  }
 }
 
 export const cachedWindowTitles = new Map<number, string>();
@@ -139,7 +118,6 @@ export async function openAccessor(
   try {
     const accessor = await createAccessor(options.pid, {
       sharedMemory: options.sharedMemory ?? false,
-      njava: options.njava ?? false,
     });
     sessionData = accessor.toJSON();
     writeFileSync(sessionFile, JSON.stringify(sessionData, null, 2), 'utf8');
@@ -160,7 +138,6 @@ export async function openAccessor(
     threadId: nthreadLayer?.state?.threadId,
     accessor: restored,
     openedAt: Date.now(),
-    savedArgs: [],
   };
 
   return {
@@ -177,7 +154,7 @@ export async function openAccessor(
 
 /**
  * Resolves the currently active HostAccessor.
- * Requires open_accessor (or mc_attach) to have been called first.
+ * Requires open_accessor to have been called first.
  */
 export async function resolveAccessor(
   sessionInput?: string | number,
@@ -185,7 +162,7 @@ export async function resolveAccessor(
   const current = getActiveSession();
   if (!current) {
     throw new Error(
-      'No active accessor session is currently open. Call open_accessor({ pid: <PID> }) or mc_attach({}) first.',
+      'No active accessor session is currently open. Call open_accessor({ pid: <PID> }) first.',
     );
   }
 
@@ -215,7 +192,7 @@ export async function resolveAccessor(
 }
 
 /**
- * Closes the active accessor session, cleans up hooks & Minecraft controllers,
+ * Closes the active accessor session, cleans up hooks,
  * restores target thread execution, and removes session files.
  */
 export async function closeAccessor(options?: {

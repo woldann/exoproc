@@ -322,8 +322,6 @@ export interface RunOnOptions {
   sync?: boolean;
   /** Optional custom globals or variables to expose in the scope */
   globals?: Record<string, unknown>;
-  /** Optional Java context or proxy instance */
-  java?: any;
   /** Optional callback for logs emitted via print(...) */
   onLog?: (line: string) => void;
   /** Optional execution timeout in milliseconds */
@@ -343,14 +341,12 @@ export interface RunnerScope extends Record<string, any> {
   Msvcrt: typeof MsvcrtImpl;
   Win32: typeof Win32;
   print: (...args: any[]) => void;
-  Java?: any;
-  java?: any;
   [key: string]: any;
 }
 
 /**
- * Formats an argument for `print(...)` logs, gracefully handling Java proxy identity,
- * BigInts, functions, JSON objects, and primitives.
+ * Formats an argument for `print(...)` logs, gracefully handling BigInts,
+ * functions, JSON objects, and primitives.
  */
 export function formatPrintArg(arg: any): string {
   if (arg === null) return 'null';
@@ -361,17 +357,6 @@ export function formatPrintArg(arg: any): string {
 
   if (typeof arg === 'object') {
     try {
-      if ('$ptr' in arg || '$classObj' in arg || '$raw' in arg) {
-        const clsName =
-          arg.$className ||
-          arg.$class?.name ||
-          (typeof arg.getClass === 'function'
-            ? arg.getClass()?.getName?.()
-            : undefined) ||
-          'Object';
-        const ptr = arg.$ptr ?? arg.$classObj ?? arg.$raw ?? '';
-        return `[Java ${clsName} @ ${ptr}]`;
-      }
       if (
         '_view' in arg &&
         'address' in arg &&
@@ -531,7 +516,7 @@ export const C_TYPE_HELPERS: Record<string, any> = {
  * Creates an execution scope object containing all Win32 `#define` constants,
  * structs (`RECT`, `MSG`, `POINT`, `WNDCLASSEXW`, etc.), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`),
  * C type helpers (`HWND`, `LPARAM`, `WPARAM`, `DWORD`, `TEXT`, `L`), bound Win32 API symbols,
- * memory accessor helpers, Java & print helpers, and optional user-defined globals.
+ * memory accessor helpers, print helpers, and optional user-defined globals.
  */
 export function createScope(
   accessor: IMemoryAccessor,
@@ -553,39 +538,6 @@ export function createScope(
         console.log(line);
       }
     });
-
-  // Java context resolution: options.java -> userGlobals.Java -> accessor.getJavaSync() -> accessor.java
-  const javaInstance =
-    options.java ??
-    userGlobals.Java ??
-    (typeof (accessor as any)?.getJavaSync === 'function'
-      ? (accessor as any).getJavaSync()
-      : (accessor as any)?.java);
-
-  function makePkgProxy(current: string): any {
-    return new Proxy(
-      {},
-      {
-        get(_t2, member) {
-          if (typeof member !== 'string') return undefined;
-          const fullName = current ? `${current}.${member}` : member;
-          // In Java, class names start with an uppercase letter
-          if (member[0] && member[0] === member[0].toUpperCase()) {
-            try {
-              const res = javaInstance.type(fullName);
-              if (res) return res;
-            } catch {}
-          }
-          return makePkgProxy(fullName);
-        },
-      },
-    );
-  }
-
-  let javaPackageProxy = userGlobals.java;
-  if (javaInstance && !javaPackageProxy) {
-    javaPackageProxy = makePkgProxy('java');
-  }
 
   const accAny = accessor as any;
 
@@ -694,7 +646,6 @@ export function createScope(
       warn: printFn,
       info: printFn,
     },
-    ...(javaInstance ? { Java: javaInstance, java: javaPackageProxy } : {}),
     call: (fn: any, ...args: any[]) =>
       isSync && typeof accAny.callSync === 'function'
         ? accAny.callSync(fn, ...args)

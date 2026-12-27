@@ -4,7 +4,6 @@ import {
   cachedWindowTitles,
   hasActiveSession,
   resolveAccessor,
-  getSessionSavedArgs,
 } from './session.js';
 
 export interface ExecuteCodeOptions {
@@ -156,7 +155,6 @@ export async function executeCode(
     return 1;
   };
 
-  const currentArgs = getSessionSavedArgs();
   const targetGlobals: Record<string, unknown> = {
     Window,
     Process,
@@ -169,8 +167,6 @@ export async function executeCode(
     EDIT_HWND: winInfo.editHwnd,
     WINDOWS: winInfo.windows,
     pumpMessages,
-    ARGS: currentArgs,
-    savedArgs: currentArgs,
   };
 
   try {
@@ -221,7 +217,6 @@ export async function executeLocalCode(
   const logs: string[] = [];
   const timeoutMs = options.timeoutMs ?? 15000;
   try {
-    const currentArgs = getSessionSavedArgs();
     const res = await execute(concreteWorkerLocalAccessor, options.code, {
       unicode: options.unicode ?? true,
       sync: false,
@@ -232,8 +227,6 @@ export async function executeLocalCode(
         Thread,
         Module,
         Handle,
-        ARGS: currentArgs,
-        savedArgs: currentArgs,
       },
       onLog: (line: string) => logs.push(line),
     });
