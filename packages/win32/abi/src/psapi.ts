@@ -8,6 +8,10 @@ export const PsapiDefinitions = {
     args: [CType.ptr, CType.ptr, CType.ptr, CType.DWORD],
     returns: CType.BOOL,
   },
+  GetProcessMemoryInfo: {
+    args: [CType.ptr, CType.ptr, CType.DWORD],
+    returns: CType.BOOL,
+  },
 };
 
 export const PsapiDll = {

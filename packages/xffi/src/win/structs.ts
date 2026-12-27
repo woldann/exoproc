@@ -18,11 +18,31 @@ export class MemoryBasicInformation extends struct({
 }
 
 export const MEMORY_BASIC_INFORMATION_SIZE = 48;
+export const PROCESS_MEMORY_COUNTERS_EX_SIZE = 80;
 export const PROCESSENTRY32W_SIZE = 568;
 export const MODULEENTRY32W_SIZE = 1080;
 export const THREADENTRY32_SIZE = 28;
 export const HEAPLIST32_SIZE = 32;
 export const HEAPENTRY32_SIZE = 56;
+
+/**
+ * Windows PROCESS_MEMORY_COUNTERS_EX structure (80 bytes on x64).
+ */
+export class ProcessMemoryCountersEx extends struct({
+  cb: 'DWORD',
+  PageFaultCount: 'DWORD',
+  PeakWorkingSetSize: 'usize',
+  WorkingSetSize: 'usize',
+  QuotaPeakPagedPoolUsage: 'usize',
+  QuotaPagedPoolUsage: 'usize',
+  QuotaPeakNonPagedPoolUsage: 'usize',
+  QuotaNonPagedPoolUsage: 'usize',
+  PagefileUsage: 'usize',
+  PeakPagefileUsage: 'usize',
+  PrivateUsage: 'usize',
+} as const) {
+  static readonly structName = 'PROCESS_MEMORY_COUNTERS_EX';
+}
 
 /**
  * Windows POINT structure.

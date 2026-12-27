@@ -9,6 +9,9 @@ import { Thread } from './thread.js';
 import {
   Kernel32Impl,
   ProcessAccess,
+  PROCESS_MEMORY_COUNTERS_EX_SIZE,
+  ProcessMemoryCountersEx,
+  PsapiImpl,
   ThreadCreationFlags,
   type SecurityAttributes,
   ToolhelpSnapshotFlag,
@@ -94,6 +97,56 @@ export class Process extends Handle {
       return true;
     }
     return wow64Buf.readUInt32LE(0) === 0;
+  }
+
+  getMemoryInfo(): {
+    pageFaultCount: number;
+    peakWorkingSetSize: bigint;
+    workingSetSize: bigint;
+    pagefileUsage: bigint;
+    peakPagefileUsage: bigint;
+    privateUsage: bigint;
+  } {
+    if (!this.isValid()) throw new ProcessClosedError();
+    const counters = new ProcessMemoryCountersEx();
+    counters.cb = PROCESS_MEMORY_COUNTERS_EX_SIZE;
+    // Open a real handle when called on the GetCurrentProcess() pseudo-handle (-1)
+    // since psapi!GetProcessMemoryInfo can reject pseudo-handles.
+    const isPseudoCurrent = this.rawHandle === 0xffffffffffffffffn;
+    const targetHandle = isPseudoCurrent
+      ? Kernel32Impl.OpenProcess(
+          ProcessAccess.QUERY_INFORMATION | ProcessAccess.VM_READ,
+          0,
+          this.pid,
+        )
+      : this.rawHandle;
+    if (!targetHandle) {
+      throw new ProcessOpenError(this.pid);
+    }
+    try {
+      const ok = PsapiImpl.GetProcessMemoryInfo(
+        targetHandle,
+        counters,
+        counters.size,
+      );
+      if (!ok) {
+        throw new Error(
+          `GetProcessMemoryInfo failed for PID ${this.pid} (err=${Kernel32Impl.GetLastError()})`,
+        );
+      }
+      return {
+        pageFaultCount: Number(counters.PageFaultCount),
+        peakWorkingSetSize: BigInt(counters.PeakWorkingSetSize),
+        workingSetSize: BigInt(counters.WorkingSetSize),
+        pagefileUsage: BigInt(counters.PagefileUsage),
+        peakPagefileUsage: BigInt(counters.PeakPagefileUsage),
+        privateUsage: BigInt(counters.PrivateUsage),
+      };
+    } finally {
+      if (isPseudoCurrent) {
+        Kernel32Impl.CloseHandle(targetHandle);
+      }
+    }
   }
 
   static current(): CurrentProcess {
