@@ -18,7 +18,7 @@ import * as nthreadTools from './tools/nthread.js';
 import * as processTools from './tools/process.js';
 import * as sessionTools from './tools/session.js';
 
-export const textResponse = (data: unknown) => ({
+const textResponse = (data: unknown) => ({
   content: [
     {
       type: 'text' as const,
@@ -38,7 +38,7 @@ export const textResponse = (data: unknown) => ({
  * Formats screenshot results as native MCP `image` content + lightweight metadata text,
  * so vision-capable AI agents can see the screen directly without base64 JSON token bloat.
  */
-export const imageResponse = (res: {
+const imageResponse = (res: {
   success: boolean;
   width?: number;
   height?: number;
@@ -83,7 +83,7 @@ const CORE_MCP_INSTRUCTIONS = [
 ];
 
 export interface CreateMcpServerOptions {
-  /** Explicit plugin list. When omitted, defaults to `getBundledPlugins()` (empty core). */
+  /** Explicit plugin list (defaults to empty core). */
   plugins?: ExoprocPlugin[];
   /** Optional pre-initialized `PluginHost`. */
   host?: PluginHost;
@@ -105,10 +105,6 @@ export function createCoreServices() {
     compile: async () => compileTools,
     execution: async () => executionTools,
   };
-}
-
-export function getBundledPlugins(): ExoprocPlugin[] {
-  return [];
 }
 
 function buildServerWithHost(host: PluginHost): McpServer {
@@ -784,7 +780,7 @@ export function createMcpServer(
     hostVersion: pkg.version,
     services: { 'exoproc.core': createCoreServices() },
   });
-  host.initializeSync(options.plugins ?? getBundledPlugins());
+  host.initializeSync(options.plugins ?? []);
   return buildServerWithHost(host);
 }
 
@@ -805,7 +801,7 @@ export async function createMcpServerAsync(
     hostVersion: pkg.version,
     services: { 'exoproc.core': createCoreServices() },
   });
-  const basePlugins = options.plugins ?? getBundledPlugins();
+  const basePlugins = options.plugins ?? [];
   const byName = new Map<string, ExoprocPlugin>();
   for (const p of basePlugins) byName.set(p.name, p);
 

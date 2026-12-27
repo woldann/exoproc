@@ -120,41 +120,6 @@ async function resolveTargetWindowHwnd(options: {
   return 0n;
 }
 
-function buildBmpBuffer(
-  width: number,
-  height: number,
-  bgraBuffer: Buffer,
-): Buffer {
-  const pixelBytes = bgraBuffer.length;
-  const bmp = Buffer.allocUnsafe(54 + pixelBytes);
-  bmp.write('BM', 0, 'ascii');
-  bmp.writeUInt32LE(bmp.length, 2);
-  bmp.writeUInt32LE(0, 6);
-  bmp.writeUInt32LE(54, 10);
-  bmp.writeUInt32LE(40, 14);
-  bmp.writeInt32LE(width, 18);
-  bmp.writeInt32LE(-height, 22); // top-down
-  bmp.writeUInt16LE(1, 26);
-  bmp.writeUInt16LE(32, 28);
-  bmp.writeUInt32LE(0, 30); // BI_RGB
-  bmp.writeUInt32LE(pixelBytes, 34);
-  bmp.fill(0, 38, 54);
-  bgraBuffer.copy(bmp, 54);
-  return bmp;
-}
-
-/**
- * Encodes a top-down 32-bit BGRA buffer to PNG via Bun 1.5's native `Bun.Image`.
- */
-export async function encodePng(
-  width: number,
-  height: number,
-  bgraBuffer: Buffer,
-): Promise<Buffer> {
-  const bmp = buildBmpBuffer(width, height, bgraBuffer);
-  return Buffer.from(await new Bun.Image(bmp).png().bytes());
-}
-
 /**
  * Captures a PNG screenshot of the desktop or a target window.
  * Only writes to disk when `outputPath` is explicitly provided (avoids cluttering cwd).

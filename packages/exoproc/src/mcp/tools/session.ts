@@ -44,8 +44,30 @@ export function onSessionClose(hook: SessionCloseHook): void {
   closeHooks.push(hook);
 }
 
-export function setActiveSession(session: ActiveSessionEntry | null): void {
-  activeSession = session;
+/** Races a promise against a timer without leaving dangling rejections. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Timed out after ${ms}ms`));
+    }, ms);
+    p.then(
+      (value) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        reject(err);
+      },
+    );
+  });
 }
 
 export const cachedWindowTitles = new Map<number, string>();
@@ -63,11 +85,11 @@ export function hasActiveSession(pid?: number): boolean {
   return pid !== undefined ? current.pid === pid : true;
 }
 
-export function getSessionFileForPid(pid: number): string {
+function getSessionFileForPid(pid: number): string {
   return join(tmpdir(), `exoproc-session-${pid}.json`);
 }
 
-export function pulseWakeTargetWindows(pid: number): () => void {
+function pulseWakeTargetWindows(pid: number): () => void {
   const wakeTimer = setInterval(() => {
     try {
       for (const win of Window.getWindows()) {
@@ -230,30 +252,6 @@ export async function closeAccessor(options?: {
   }
 
   const s = current;
-
-  const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
-    new Promise<T>((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        reject(new Error(`Timed out after ${ms}ms`));
-      }, ms);
-      p.then(
-        (value) => {
-          clearTimeout(timer);
-          if (settled) return;
-          settled = true;
-          resolve(value);
-        },
-        (err) => {
-          clearTimeout(timer);
-          if (settled) return;
-          settled = true;
-          reject(err);
-        },
-      );
-    });
 
   // Run registered cleanup hooks unless caller explicitly asked to keep hooks live
   // (e.g. detach UI thread so physical keyboard/mouse hits installed native or JS hooks).

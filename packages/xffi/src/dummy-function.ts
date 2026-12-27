@@ -33,7 +33,3 @@ export function createDummyFunction(
   (fn as { isDummy: true }).isDummy = true;
   return fn;
 }
-
-export function isDummyFunction(fn: unknown): fn is DummyFunction {
-  return !!fn && typeof fn === 'object' && (fn as any).isDummy === true;
-}

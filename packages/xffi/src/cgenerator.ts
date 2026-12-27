@@ -4,16 +4,6 @@ import { mapFFITypeToC } from './types.js';
 import { resolveAddress } from './ffi.js';
 import * as winDefines from './win/defines.js';
 
-export interface CGeneratorOptions {
-  defines?: any[];
-  structs?: any[];
-  preamble?: string;
-  imports?: (CImportLibrary<any> | Record<string, any>)[];
-  mode: 'jit' | 'machineCode';
-  source?: string;
-  definedSymbols?: Set<string>;
-}
-
 export function getCTypedef(fn: {
   returns?: any;
   args?: readonly any[];
@@ -262,48 +252,6 @@ export function generateCImportsMachineCode(
   }
 
   return macros.join('\n');
-}
-
-export function generateFullCSource(options: CGeneratorOptions): string {
-  const fullSource: string[] = [];
-
-  const definesStr = generateCDefines(options.defines);
-  if (definesStr) {
-    fullSource.push(definesStr);
-  }
-
-  if (options.mode === 'jit') {
-    const externsStr = generateCImportsJit(
-      options.imports || [],
-      options.definedSymbols || new Set(),
-    );
-    if (externsStr) {
-      fullSource.push(externsStr);
-    }
-  } else if (options.mode === 'machineCode' && options.source) {
-    const macrosStr = generateCImportsMachineCode(
-      options.imports || [],
-      options.source,
-    );
-    if (macrosStr) {
-      fullSource.push(macrosStr);
-    }
-  }
-
-  const structsStr = generateCStructs(options.structs);
-  if (structsStr) {
-    fullSource.push(structsStr);
-  }
-
-  if (options.preamble) {
-    fullSource.push(options.preamble);
-  }
-
-  if (options.mode === 'machineCode' && options.source) {
-    fullSource.push(options.source);
-  }
-
-  return fullSource.join('\n\n');
 }
 
 export function generateSharedHeader(options: {

@@ -17,37 +17,11 @@ import {
   type IMemoryAccessor,
 } from 'bun-xffi';
 import { resolveWin32Abi } from 'win32-abi';
-import { onSessionClose, resolveAccessor } from './session.js';
+import { onSessionClose, resolveAccessor, withTimeout } from './session.js';
 import { resolveTargetAddress } from './nthread.js';
 
 export type HookEngine = 'minhook';
 export type HookMode = 'native' | 'intercept' | 'trace';
-
-/** Re-exported from `win32-abi` for backwards convenience. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`Timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        if (settled) return;
-        settled = true;
-        reject(err);
-      },
-    );
-  });
-}
 
 export function resolveAbiSignature(targetSpec: string) {
   const abi = resolveWin32Abi(targetSpec);
@@ -311,7 +285,7 @@ function makeRemoteFunctionStub(addr: bigint, label: string) {
  * Cleanly disables, destroys, and removes all active native and JS intercept
  * hooks for `pid`. Automatically registered with `closeAccessor`.
  */
-export async function cleanupHooksForPid(
+async function cleanupHooksForPid(
   pid: number,
   mem?: HostAccessor,
 ): Promise<void> {

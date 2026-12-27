@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -44,37 +44,9 @@ export function getCacheDir(subpath?: string): string {
 }
 
 /**
- * Resolves the real system temp directory (os.tmpdir()).
- * Never creates arbitrary workspace tmp/ directories.
- */
-export function getRealTempDir(subpath?: string): string {
-  const base = tmpdir();
-  if (!subpath) return base;
-  const target = join(base, subpath);
-  if (!existsSync(target)) {
-    try {
-      mkdirSync(target, { recursive: true });
-    } catch {}
-  }
-  return target;
-}
-
-/**
  * Returns the standard cache directory for compiled plugin agents and mappings.
  * e.g. ~/.cache/exoproc/agents
  */
 export function getAgentCacheDir(): string {
   return getCacheDir('agents');
-}
-
-/**
- * Cleans up a cache subpath or the root cache directory.
- */
-export function clearCache(subpath?: string): void {
-  const dir = getCacheDir(subpath);
-  if (existsSync(dir)) {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {}
-  }
 }
