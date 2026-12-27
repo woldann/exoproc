@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { log } from './logger.js';
 
@@ -44,62 +52,106 @@ async function main() {
     mkdirSync(outParent, { recursive: true });
   }
 
-  const buildArgs: string[] = [
-    'build',
-    '--compile',
-    '--define',
-    'EXOPROC_AOT=true',
-    // Prevent tsconfig.json `paths` from pulling workspace `src/*` alongside `dist/*`
-    // (fixes 72 duplicated modules & split singletons inside the single binary).
-    '--tsconfig-raw={"compilerOptions":{}}',
-  ];
-
-  if (!target) {
-    // Native AOT compilation with API trimming (Bun 1.5.0+).
-    // `--aot-allow-code-from-disk` is required so the single AOT binary can
-    // dynamically `import()` user-installed external plugins.
-    log.info(
-      `Compiling native ${process.platform}-${process.arch} AOT binary with --aot --trim...`,
-    );
-    buildArgs.push('--aot', '--trim', '--aot-allow-code-from-disk');
-    if (explain) {
-      buildArgs.push(explain);
-    }
-    const assets = [
-      join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
-      join(ROOT_DIR, 'packages', 'xffi', 'dist', 'local-call-worker.js'),
-      join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),
-    ];
-    for (const asset of assets) {
-      if (existsSync(asset)) {
-        buildArgs.push('--asset', asset);
-      }
-    }
-    if (isWindowsHost) {
-      buildArgs.push(
-        '--windows-title=Exoproc',
-        '--windows-description=Native Windows x64 Instrumentation & Dynamic Plugin Host',
-        `--windows-version=${version}.0`,
-      );
-    }
-  } else {
-    const targetPlatform = target === 'windows' ? 'bun-windows-x64' : target;
-    log.info(
-      `Cross-compiling binary (--target=${targetPlatform}). Note: native --aot requires building on the target OS.`,
-    );
-    buildArgs.push(`--target=${targetPlatform}`);
-  }
-
-  buildArgs.push(ENTRYPOINT, `--outfile=${finalOutfile}`);
-
-  log.info(`Entrypoint : ${ENTRYPOINT}`);
-  log.info(`Output     : ${finalOutfile}`);
-
   const start = performance.now();
-  const result = spawnSync(process.execPath, buildArgs, {
-    stdio: 'inherit',
-    cwd: ROOT_DIR,
-  });
+  let tempDir: string | undefined;
+  let result;
+
+  try {
+    if (!target) {
+      // Bun 1.5.0 `--aot` rejects `--tsconfig-raw`, so bundle in a separate step first
+      // to keep tsconfig.json `paths` from duplicating workspace `src/*` alongside `dist/*`.
+      tempDir = mkdtempSync(join(tmpdir(), 'exoproc-aot-'));
+      const tempBundle = join(tempDir, 'exoproc-bundle.js');
+
+      log.info(
+        `Bundling ${ENTRYPOINT} before native ${process.platform}-${process.arch} AOT compilation...`,
+      );
+      const bundleArgs: string[] = [
+        'build',
+        '--target=bun',
+        '--define',
+        'EXOPROC_AOT=true',
+        '--tsconfig-raw={"compilerOptions":{}}',
+        ENTRYPOINT,
+        `--outfile=${tempBundle}`,
+      ];
+      const bundleResult = spawnSync(process.execPath, bundleArgs, {
+        stdio: 'inherit',
+        cwd: ROOT_DIR,
+      });
+      if (bundleResult.status !== 0) {
+        log.fail('Bundle step before AOT compilation failed.');
+        process.exit(1);
+      }
+
+      log.info(
+        `Compiling native ${process.platform}-${process.arch} AOT binary with --aot --trim...`,
+      );
+      const aotArgs: string[] = [
+        'build',
+        '--compile',
+        '--aot',
+        '--trim',
+        '--aot-allow-code-from-disk',
+      ];
+      if (explain) {
+        aotArgs.push(explain);
+      }
+      const assets = [
+        join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
+        join(ROOT_DIR, 'packages', 'xffi', 'dist', 'local-call-worker.js'),
+        join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),
+      ];
+      for (const asset of assets) {
+        if (existsSync(asset)) {
+          aotArgs.push('--asset', asset);
+        }
+      }
+      if (isWindowsHost) {
+        aotArgs.push(
+          '--windows-title=Exoproc',
+          '--windows-description=Native Windows x64 Instrumentation & Dynamic Plugin Host',
+          `--windows-version=${version}.0`,
+        );
+      }
+      aotArgs.push(tempBundle, `--outfile=${finalOutfile}`);
+
+      log.info(`Entrypoint : ${ENTRYPOINT}`);
+      log.info(`Output     : ${finalOutfile}`);
+
+      result = spawnSync(process.execPath, aotArgs, {
+        stdio: 'inherit',
+        cwd: tempDir,
+      });
+    } else {
+      const targetPlatform = target === 'windows' ? 'bun-windows-x64' : target;
+      log.info(
+        `Cross-compiling binary (--target=${targetPlatform}). Note: native --aot requires building on the target OS.`,
+      );
+      const crossArgs: string[] = [
+        'build',
+        '--compile',
+        '--define',
+        'EXOPROC_AOT=true',
+        '--tsconfig-raw={"compilerOptions":{}}',
+        `--target=${targetPlatform}`,
+        ENTRYPOINT,
+        `--outfile=${finalOutfile}`,
+      ];
+
+      log.info(`Entrypoint : ${ENTRYPOINT}`);
+      log.info(`Output     : ${finalOutfile}`);
+
+      result = spawnSync(process.execPath, crossArgs, {
+        stdio: 'inherit',
+        cwd: ROOT_DIR,
+      });
+    }
+  } finally {
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
 
   if (result.status !== 0) {
     log.fail('AOT Compilation failed.');
@@ -117,7 +169,7 @@ async function main() {
   log.line();
   log.info('Capabilities bundled into single executable:');
   log.info(
-    '  - Default / No args : Starts 20-tool core stdio MCP server + configured plugins',
+    '  - Default / No args : Starts 21-tool core stdio MCP server + configured plugins',
   );
   log.info('  - "exoproc setup"   : Interactive AI agent configuration wizard');
   log.info('  - "exoproc plugin"  : Install/manage external plugins');
