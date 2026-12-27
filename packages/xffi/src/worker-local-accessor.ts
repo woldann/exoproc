@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ptr as ffiPtr, type FFITypeOrString } from 'bun:ffi';
-import { LocalMemoryAccessor } from './accessor.js';
+import { LocalMemoryAccessor } from './accessor/index.js';
 import type { CFunction } from './cfunction.js';
 import { resolveAddress } from './ffi.js';
 import type { ICallableMemoryAccessor } from './iaccessor.js';

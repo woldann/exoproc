@@ -1,4 +1,4 @@
-import { struct } from '../struct.js';
+import { struct } from '../struct/index.js';
 
 /**
  * Windows MEMORY_BASIC_INFORMATION structure.

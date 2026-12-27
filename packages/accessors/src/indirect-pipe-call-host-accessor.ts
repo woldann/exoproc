@@ -11,7 +11,7 @@ import {
   MarshallingCallableAccessor,
   ScannerMiddleware,
   ThrowingMemoryAccessor,
-} from './middleware-accessor.js';
+} from './middleware/index.js';
 import {
   PipeCallAccessor,
   type PipeCallTransport,

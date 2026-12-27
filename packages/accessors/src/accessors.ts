@@ -6,7 +6,7 @@ import {
   HostAccessor,
   type HostAccessorSession,
   RedirectorHostAccessor,
-} from './middleware-accessor.js';
+} from './middleware/index.js';
 import {
   IndirectNThreadHostAccessor,
   NThreadRaceAccessor,

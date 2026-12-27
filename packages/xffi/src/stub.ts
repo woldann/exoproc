@@ -1,4 +1,4 @@
-import { concreteLocalMemoryAccessor } from './accessor.js';
+import { concreteLocalMemoryAccessor } from './accessor/index.js';
 import { type DynamicCFunction } from './cfunction.js';
 import { createMachineCode } from './cmachinecode.js';
 import { Pattern } from './win/scanner.js';

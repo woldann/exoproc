@@ -13,7 +13,7 @@ import {
   NativeMemory,
   SyncNativeMemory,
 } from '../pointer.js';
-import { struct, union, Struct, SyncStruct } from '../struct.js';
+import { struct, union, Struct, SyncStruct } from '../struct/index.js';
 import {
   ffi,
   sizeof,

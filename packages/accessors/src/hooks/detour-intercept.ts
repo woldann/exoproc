@@ -22,8 +22,8 @@ import {
   type ICallableMemoryAccessor,
   type IMemoryAccessor,
 } from 'bun-xffi';
-import { IndirectPipeCallHostAccessor } from './indirect-pipe-call-host-accessor.js';
-import { LockableMiddlewareAccessor } from './lockable-accessor.js';
+import { IndirectPipeCallHostAccessor } from '../indirect-pipe-call-host-accessor.js';
+import { LockableMiddlewareAccessor } from '../lockable-accessor.js';
 import {
   encodeFrame,
   FrameDecoder,
