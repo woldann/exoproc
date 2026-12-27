@@ -4,6 +4,7 @@ import {
   createHookBridgeThunk,
   getThunkRegistry,
   HOOK_ACTION,
+  HOOK_CALL_HEADER_SIZE,
   HOOK_CALL_ORIG_HEADER_SIZE,
   HOOK_HIT_HEADER_SIZE,
   HOOK_RESUME_SIZE,
@@ -13,12 +14,15 @@ import {
 import {
   createCFunction,
   Kernel32Impl,
+  RemoteMemoryAccessor,
   resolveAddress,
   type AddressLike,
   type CTypeOrString,
   type ICallableMemoryAccessor,
   type IMemoryAccessor,
 } from 'bun-xffi';
+import { IndirectPipeCallHostAccessor } from './indirect-pipe-call-host-accessor.js';
+import { LockableMiddlewareAccessor } from './lockable-accessor.js';
 import {
   encodeFrame,
   FrameDecoder,
@@ -130,6 +134,14 @@ export class DetourInterceptManager<
   public readonly pipePath: string;
 
   private readonly hooksById = new Map<number, DetourInterceptHook<TInner>>();
+  private readonly threadHosts = new Map<
+    number,
+    {
+      host: IndirectPipeCallHostAccessor;
+      gate: LockableMiddlewareAccessor;
+      activeHit?: DetourInterceptHit<TInner>;
+    }
+  >();
   private readonly sockets = new Set<net.Socket>();
   private readonly activeHitsBySocket = new Map<
     net.Socket,
@@ -142,6 +154,7 @@ export class DetourInterceptManager<
   }> = [];
 
   private server: net.Server | null = null;
+  private hitBackend: RemoteMemoryAccessor | null = null;
   private tlsSlot: number | null = null;
   private tlsOwner: ICallableMemoryAccessor | null = null;
   private nextHookId = 1;
@@ -329,6 +342,51 @@ export class DetourInterceptManager<
     });
   }
 
+  /**
+   * Invokes an arbitrary function (`fnAddress`) on the **exact** hit thread
+   * over the active NamedPipe RPC loop (`HOOK_ACTION.CALL`), with zero
+   * `nthread` hijack overhead.
+   */
+  public async callOnHit(
+    hit: DetourInterceptHit<TInner>,
+    fnAddress: AddressLike | bigint,
+    ...args: AddressLike[]
+  ): Promise<bigint> {
+    if (hit._resumed) {
+      throw new Error(`Hook hit ${hit.id} has already been resumed`);
+    }
+    if (hit._pendingOrig) {
+      throw new Error(
+        `Hook hit ${hit.id} already has a call/callOriginal() in flight`,
+      );
+    }
+
+    const fnAddr =
+      typeof fnAddress === 'bigint'
+        ? BigInt.asUintN(64, fnAddress)
+        : BigInt.asUintN(64, BigInt(resolveAddress(fnAddress)));
+    const argValues = args.map(normalizeArgValue);
+    const payload = Buffer.alloc(HOOK_CALL_HEADER_SIZE + argValues.length * 8);
+    payload.writeUInt8(HOOK_ACTION.CALL, 0);
+    payload.writeUInt32LE(argValues.length, 4);
+    payload.writeBigUInt64LE(fnAddr, 8);
+    for (let i = 0; i < argValues.length; i++) {
+      payload.writeBigUInt64LE(argValues[i]!, HOOK_CALL_HEADER_SIZE + i * 8);
+    }
+
+    const frame = encodeFrame(FrameType.CALLBACK_RES, hit.id, payload);
+    return await new Promise<bigint>((resolve, reject) => {
+      hit._pendingOrig = { resolve, reject };
+      hit._socket.write(frame, (err) => {
+        if (err && hit._pendingOrig) {
+          const pending = hit._pendingOrig;
+          hit._pendingOrig = undefined;
+          pending.reject(err);
+        }
+      });
+    });
+  }
+
   /** Unblocks the hooked thread with `returnValue` (raw 64-bit GPR/XMM bits). */
   public async resume(
     hit: DetourInterceptHit<TInner>,
@@ -345,7 +403,20 @@ export class DetourInterceptManager<
     if (stack) {
       const idx = stack.lastIndexOf(hit);
       if (idx !== -1) stack.splice(idx, 1);
-      if (stack.length === 0) this.activeHitsBySocket.delete(hit._socket);
+      if (stack.length === 0) {
+        this.activeHitsBySocket.delete(hit._socket);
+      }
+    }
+    const entry = this.threadHosts.get(hit.threadId);
+    if (entry) {
+      const remaining =
+        stack && stack.length > 0 ? stack[stack.length - 1] : undefined;
+      if (remaining) {
+        entry.activeHit = remaining;
+      } else {
+        entry.activeHit = undefined;
+        entry.gate.lock(`thread ${hit.threadId} resumed`);
+      }
     }
 
     const payload = Buffer.alloc(HOOK_RESUME_SIZE);
@@ -379,6 +450,22 @@ export class DetourInterceptManager<
       const server = this.server;
       this.server = null;
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    for (const entry of this.threadHosts.values()) {
+      entry.activeHit = undefined;
+      entry.gate.lock('DetourInterceptManager closed');
+      try {
+        await entry.host.deinit();
+      } catch {
+        // target may have already exited
+      }
+    }
+    this.threadHosts.clear();
+
+    if (this.hitBackend) {
+      this.hitBackend.close();
+      this.hitBackend = null;
     }
 
     if (this.tlsSlot !== null && this.tlsOwner) {
@@ -460,6 +547,11 @@ export class DetourInterceptManager<
       if (stack) {
         this.activeHitsBySocket.delete(socket);
         for (const active of stack) {
+          const entry = this.threadHosts.get(active.threadId);
+          if (entry && entry.activeHit === active) {
+            entry.activeHit = undefined;
+            entry.gate.lock(`thread ${active.threadId} pipe disconnected`);
+          }
           if (active._pendingOrig) {
             const pending = active._pendingOrig;
             active._pendingOrig = undefined;
@@ -490,15 +582,52 @@ export class DetourInterceptManager<
         args.push(payload.readBigUInt64LE(off));
       }
 
+      if (!this.hitBackend) {
+        this.hitBackend = new RemoteMemoryAccessor(this.pid);
+      }
+      let entry = this.threadHosts.get(tid);
+      if (!entry) {
+        const entryRef: {
+          host: IndirectPipeCallHostAccessor;
+          gate: LockableMiddlewareAccessor;
+          activeHit?: DetourInterceptHit<TInner>;
+        } = {} as {
+          host: IndirectPipeCallHostAccessor;
+          gate: LockableMiddlewareAccessor;
+          activeHit?: DetourInterceptHit<TInner>;
+        };
+        const host = new IndirectPipeCallHostAccessor(this.hitBackend, {
+          call: (fnAddr, callArgs) => {
+            const current = entryRef.activeHit;
+            if (!current) {
+              throw new Error(`Thread ${tid} is not currently in a hook hit`);
+            }
+            return this.callOnHit(
+              current,
+              fnAddr,
+              ...(callArgs as AddressLike[]),
+            );
+          },
+        });
+        entryRef.host = host;
+        entryRef.gate = new LockableMiddlewareAccessor(host, {
+          locked: true,
+          reason: `thread ${tid} not in hook callback`,
+        });
+        entry = entryRef;
+        this.threadHosts.set(tid, entry);
+      }
       const hit: DetourInterceptHit<TInner> = {
         id: this.nextHitId++,
         threadId: tid,
         hook,
         args,
-        memory: hook.memory,
+        memory: entry.gate,
         _socket: socket,
         _resumed: false,
       };
+      entry.activeHit = hit;
+      entry.gate.unlock();
       let stack = this.activeHitsBySocket.get(socket);
       if (!stack) {
         stack = [];
@@ -510,7 +639,11 @@ export class DetourInterceptManager<
       return;
     }
 
-    if (subType === HOOK_SUBTYPE.ORIG_RESULT && payload.length >= 24) {
+    if (
+      (subType === HOOK_SUBTYPE.ORIG_RESULT ||
+        subType === HOOK_SUBTYPE.CALL_RESULT) &&
+      payload.length >= 24
+    ) {
       const stack = this.activeHitsBySocket.get(socket);
       const active = stack ? stack[stack.length - 1] : undefined;
       if (active?._pendingOrig) {
