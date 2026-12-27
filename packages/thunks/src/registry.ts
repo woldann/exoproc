@@ -100,11 +100,16 @@ export class ThunkRegistry {
   public readonly accessMap: AddressAccessMap<unknown>;
 
   constructor(
-    private readonly memory: ThunkMemoryAdapter,
+    private memory: ThunkMemoryAdapter,
     options: ThunkRegistryOptions = {},
   ) {
     this.processId = options.processId;
     this.accessMap = options.accessMap ?? globalAddressAccess;
+  }
+
+  /** Replaces the backing memory adapter (e.g. after detaching and re-attaching a session). */
+  public rebindMemory(memory: ThunkMemoryAdapter): void {
+    this.memory = memory;
   }
 
   /**
