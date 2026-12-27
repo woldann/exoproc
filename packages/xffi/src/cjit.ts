@@ -247,6 +247,11 @@ export function cjitopen<T extends Record<string, CJitSymbol>>(
   // Use a proper include that TCC will find
   fullSource.push(`#include "${headerFile.replace(/\\/g, '/')}"`);
 
+  // TinyCC on Win64 emits its shared 8-byte UNWIND_INFO struct (01 04 02 05 04 03 01 50)
+  // immediately after the first compiled function in .text. Place a dummy anchor first so
+  // user function [name, name_end) ranges contain only actual machine instructions.
+  fullSource.push('static void _xffi_unwind_anchor(void) {}');
+
   // 3. Build the complete C source and prepare the CC symbols definition
   for (const [name, sym] of Object.entries(symbols)) {
     const argsList = sym.args || [];

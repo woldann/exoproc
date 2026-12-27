@@ -117,6 +117,31 @@ process.stdout.on('error', (err: any) => {
   }
 });
 
+function readFlagValue(args: string[], flag: string): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === flag && args[i + 1]) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+function parseContextFlags(args: string[]): {
+  home?: string;
+  command?: string[];
+} {
+  const home = readFlagValue(args, '--home');
+  const commandBin = readFlagValue(args, '--command');
+  return {
+    ...(home ? { home } : {}),
+    ...(commandBin ? { command: [commandBin, 'mcp'] } : {}),
+  };
+}
+
 async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   let cmd = args[0];
   const isJson = args.includes('--json');
@@ -178,6 +203,10 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       cmd === '--all' ||
       cmd === '--dry-run' ||
       cmd === '--skill-only' ||
+      cmd === '--home' ||
+      cmd?.startsWith('--home=') ||
+      cmd === '--command' ||
+      cmd?.startsWith('--command=') ||
       cmd === '--client' ||
       cmd === '-c');
 
@@ -205,6 +234,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
     const dryRun = args.includes('--dry-run');
     const skillOnly = args.includes('--skill-only');
     const dev = args.includes('--dev') || args.includes('--local');
+    const { home, command } = parseContextFlags(args);
 
     let clients: string[] | undefined;
     const clientIdx = args.findIndex((a) => a === '--client' || a === '-c');
@@ -224,7 +254,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 
     // Interactive client selection when not specified on command line:
     if (!clients && !yes && !isJson) {
-      const ctx = createSetupContext({ dev });
+      const ctx = createSetupContext({ dev, home, command });
       const detected = detectClients(ctx);
       const detectedIds = new Set(
         detected.filter((d) => d.detected).map((d) => d.client.id),
@@ -247,6 +277,8 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       dryRun,
       clients,
       skillOnly,
+      home,
+      command,
       dev,
     });
 
@@ -286,7 +318,8 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   }
 
   if (cmd === 'doctor' || cmd === 'status') {
-    const report = runDoctor();
+    const { home, command } = parseContextFlags(args);
+    const report = runDoctor({ home, command });
     if (isJson) {
       console.log(JSON.stringify(report, null, 2));
       return;

@@ -7,7 +7,7 @@ import {
 } from 'bun-xffi';
 import { getActiveSession, resolveAccessor } from './session.js';
 
-function resolveTargetAddress(options: {
+export function resolveTargetAddress(options: {
   address?: string | number | bigint;
   moduleName?: string;
   functionName?: string;
@@ -26,9 +26,7 @@ function resolveTargetAddress(options: {
 
   const raw = options.address ?? options.functionName;
   if (raw === undefined || raw === null) {
-    throw new Error(
-      'Missing target function address or symbol name for nthread_call.',
-    );
+    throw new Error('Missing target function address or symbol name for call.');
   }
   if (typeof raw === 'bigint') return raw;
   if (typeof raw === 'number') return BigInt(raw);

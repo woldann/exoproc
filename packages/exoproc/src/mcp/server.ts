@@ -268,7 +268,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .union([z.boolean(), z.enum(['auto', 'stealth'])])
         .optional()
         .describe(
-          'Whether to attach Java/JVM reflection support (default: false)',
+          'Deprecated: JVM attach moved to the standalone exoproc-java plugin.',
         ),
     },
     async (args) => {
@@ -279,7 +279,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'close_accessor',
-    'Close the currently active accessor session, restore target thread execution & hooks, stop any active Minecraft controller, and clean up session files.',
+    'Close the currently active accessor session, restore target thread execution & hooks, and clean up session files.',
     {
       session: z
         .union([z.string(), z.number()])
@@ -417,11 +417,13 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
       targetAddress: z
         .string()
-        .describe('Target function virtual address in hex'),
+        .describe(
+          'Target function virtual address in hex or symbol (e.g. "user32.dll!SendMessageW")',
+        ),
       detourAddress: z
         .string()
         .describe(
-          'Detour function virtual address in hex to redirect execution to',
+          'Detour function virtual address in hex or symbol (e.g. "kernel32.dll!GetCurrentThreadId") to redirect execution to',
         ),
     },
     async (args) => {
@@ -442,7 +444,9 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
       targetAddress: z
         .string()
-        .describe('Target function virtual address in hex'),
+        .describe(
+          'Target function virtual address in hex or symbol (e.g. "user32.dll!SendMessageW")',
+        ),
     },
     async (args) => {
       const { removeMinHook } = await import('./tools/minhook.js');
@@ -450,10 +454,10 @@ function buildServerWithHost(host: PluginHost): McpServer {
     },
   );
 
-  // 5. nthread Context Redirection
+  // 5. Remote Call & Scripting
   register(
-    'nthread_call',
-    'Execute a function call inside target process by suspending and redirecting a live thread without CreateRemoteThread.',
+    'call',
+    'Execute a function call inside the active target process session via its accessor (e.g. redirecting a live thread without CreateRemoteThread).',
     {
       session: z
         .union([z.string(), z.number()])
@@ -510,7 +514,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'execute_code',
-    'Execute C-style Win32 / JavaScript / TypeScript code inside the currently active target process session (must call open_accessor first). All Win32 `#define` constants, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 functions, target identifiers (`PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`), `pumpMessages`, `memory`, and `Java` are globally in scope.',
+    'Execute JavaScript/TypeScript code inside the currently active target process session (must call open_accessor first). All Win32 `#define` constants, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 functions, target identifiers (`PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`), `pumpMessages`, and `memory` are globally in scope. Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
     {
       session: z
         .union([z.string(), z.number()])
@@ -550,7 +554,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'execute_local_code',
-    'Execute C-style Win32 / JavaScript / TypeScript code directly within the local runner process with all Win32 constants, structs, macros, and API functions globally in scope.',
+    'Execute JavaScript/TypeScript code directly within the local runner process with all Win32 constants, structs, macros, and API functions globally in scope. Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
     {
       code: z
         .string()

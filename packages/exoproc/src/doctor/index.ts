@@ -15,13 +15,17 @@ export interface DoctorReport {
   messages: string[];
 }
 
-export function runDoctor(): DoctorReport {
+export function runDoctor(options?: {
+  home?: string;
+  command?: string[];
+  dev?: boolean;
+}): DoctorReport {
   const platform = process.platform;
   const arch = process.arch;
   const bunVersion = process.versions?.bun || 'not detected';
   const messages: string[] = [];
 
-  const ctx = createSetupContext();
+  const ctx = createSetupContext(options);
   const statuses = detectClients(ctx);
   const detectedAgents = statuses
     .filter((s) => s.detected)

@@ -59,6 +59,74 @@ export async function writeMemory(options: {
   };
 }
 
+interface ParsedWildcardPattern {
+  bytes: number[];
+  mask: boolean[];
+  anchorOffset: number;
+  anchorHex: string;
+  hasWildcards: boolean;
+}
+
+function parseWildcardPattern(signature: string): ParsedWildcardPattern {
+  let cleanSig = signature.replace(/(0x|\\x)/gi, '');
+  if (!cleanSig.includes(' ')) {
+    cleanSig = cleanSig.replace(/(.{2})/g, '$1 ').trim();
+  }
+  const parts = cleanSig.split(/\s+/).filter(Boolean);
+  const bytes: number[] = [];
+  const mask: boolean[] = [];
+  let hasWildcards = false;
+
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower === '?' || lower === '??' || lower === 'x' || lower === 'xx') {
+      bytes.push(0);
+      mask.push(false);
+      hasWildcards = true;
+    } else {
+      const byte = parseInt(part, 16);
+      if (Number.isNaN(byte) || byte < 0 || byte > 255) {
+        throw new Error(
+          `Invalid byte in signature: ${part} (from original: ${signature})`,
+        );
+      }
+      bytes.push(byte);
+      mask.push(true);
+    }
+  }
+
+  // Pick the longest contiguous non-wildcard run to use with native memmem scanning.
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i]) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    } else {
+      curLen = 0;
+    }
+  }
+
+  if (bestLen === 0) {
+    throw new Error(
+      `Pattern must contain at least one non-wildcard byte: ${signature}`,
+    );
+  }
+
+  const anchorHex = bytes
+    .slice(bestStart, bestStart + bestLen)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join(' ');
+
+  return { bytes, mask, anchorOffset: bestStart, anchorHex, hasWildcards };
+}
+
 export async function scanPattern(options: {
   session?: string | number;
   pattern: string;
@@ -78,9 +146,37 @@ export async function scanPattern(options: {
   const maxMatches = Math.min(500, Math.max(1, options.maxMatches ?? 100));
   const matches: string[] = [];
 
-  for await (const m of acc.scan(base, size, options.pattern)) {
-    matches.push(`0x${BigInt(m.address).toString(16)}`);
-    if (matches.length >= maxMatches) break;
+  const parsed = parseWildcardPattern(options.pattern);
+  if (!parsed.hasWildcards) {
+    for await (const m of acc.scan(base, size, options.pattern)) {
+      matches.push(`0x${BigInt(m.address).toString(16)}`);
+      if (matches.length >= maxMatches) break;
+    }
+  } else {
+    const end = base + BigInt(size);
+    const offset = BigInt(parsed.anchorOffset);
+    const patLen = parsed.bytes.length;
+    for await (const m of acc.scan(base, size, parsed.anchorHex)) {
+      const candidate = BigInt(m.address) - offset;
+      if (candidate < base || candidate + BigInt(patLen) > end) continue;
+      try {
+        const window = await acc.read(candidate, patLen);
+        if (window.length < patLen) continue;
+        let ok = true;
+        for (let i = 0; i < patLen; i++) {
+          if (parsed.mask[i] && window[i] !== parsed.bytes[i]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          matches.push(`0x${candidate.toString(16)}`);
+          if (matches.length >= maxMatches) break;
+        }
+      } catch {
+        // Candidate straddled an unreadable page boundary
+      }
+    }
   }
 
   return {

@@ -1,6 +1,7 @@
 import { MinHook, type MinHookInstance } from 'bun-minhook';
 import { createCFunction, type HostAccessor } from 'bun-xffi';
 import { onSessionClose, resolveAccessor } from './session.js';
+import { resolveTargetAddress } from './nthread.js';
 
 interface ActiveMinHookRecord {
   hook: MinHookInstance;
@@ -92,8 +93,8 @@ export async function installMinHook(options: {
   detour: string;
   trampoline: string;
 }> {
-  const target = BigInt(options.targetAddress);
-  const detour = BigInt(options.detourAddress);
+  const target = resolveTargetAddress({ address: options.targetAddress });
+  const detour = resolveTargetAddress({ address: options.detourAddress });
   const mem = await resolveAccessor(options.session);
   const pid = mem.processId;
   const manager = getMinHookManager(pid);
@@ -133,7 +134,7 @@ export async function removeMinHook(options: {
   session?: string | number;
   targetAddress: string | number | bigint;
 }): Promise<{ success: boolean; pid: number; target: string }> {
-  const target = BigInt(options.targetAddress);
+  const target = resolveTargetAddress({ address: options.targetAddress });
   const mem = await resolveAccessor(options.session);
   const pid = mem.processId;
   const key = `${pid}:0x${target.toString(16)}`;
