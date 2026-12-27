@@ -52,7 +52,7 @@
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "test": "bun test tests/utils/ tests/exoproc/ tests/plugin-sdk/",
-    "bench": "bun run benchmarks/bench-exoproc.ts",
+    "bench": "bun run scripts/bench.ts",
     "bump": "bun run scripts/bump-changed.ts",
     "bump:changed": "bun run scripts/bump-changed.ts",
     "release": "bun run build && bun run scripts/compile.ts",
