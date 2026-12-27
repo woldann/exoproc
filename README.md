@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/target-Windows_x64-0078d6?style=flat-square&logo=windows&logoColor=white)](#requirements)
 
-[Quick start](#quick-start) · [Tools](#mcp-tools) · [Packages](#packages) · [CLI](#cli) · [Agents](#supported-ai-agents)
+[Quick start](#quick-start) · [Tools](#mcp-tools) · [Benchmarks](#benchmarks) · [Packages](#packages) · [CLI](#cli) · [Agents](#supported-ai-agents)
 
 </div>
 
@@ -103,6 +103,29 @@ exoproc compile <code|file>        Compile C source to x86_64 shellcode
 exoproc exec <code>                Execute a Win32 snippet (--pid <pid>)
 exoproc run <script.ts>            Run an automation script
 ```
+
+---
+
+## Benchmarks
+
+Measured with AOT `exoproc.exe bench` (loaded via [scripts/bench-plugin.ts](scripts/bench-plugin.ts) against `exoproc.sdk`) on **Windows 10 x64 (QEMU VM)** — reproduce with `bun run bench` ([scripts/bench.ts](scripts/bench.ts)):
+
+| Metric                                                            |                                                                     Result |
+| :---------------------------------------------------------------- | -------------------------------------------------------------------------: |
+| Extra DLLs / JS runtime in target                                 |                                                                      **0** |
+| Target RAM delta (attach)                                         |                                               **+8 KB WS / +0 KB Private** |
+| Target RAM delta (with active `jshook`)                           |                                            **+100 KB WS / +80 KB Private** |
+| `ThunkRegistry` (1 hook / 2 hooks)                                |                                 **1,336 B / 1,400 B** (+64 B for 2nd hook) |
+| Memory Read (`8 B` / `64 B` / `4 KB`, p50)                        |                                                     **2.8 / 2.8 / 4.8 µs** |
+| Memory Write (`8 B` / `64 B` / `4 KB`, p50)                       |                                                     **3.6 / 3.5 / 4.1 µs** |
+| `jshook` NamedPipe callback (p50 / p95)                           |                                                         **31.2 / 45.0 µs** |
+| Remote `GetCurrentProcessId` (`CRT` / `NThread` / `PipeCallLoop`) | 0.267 / 0.124 / **0.025 ms** (**4.97×** vs `NThread`, **10.73×** vs `CRT`) |
+| `PipeCallLoop` initialization                                     |                                                                **40.6 ms** |
+| 100k Native C detour (`MinHook` + TinyCC)                         |                                 **2.27 ms** (base 2.29 ms, **~0 ns/call**) |
+| Native C detour compile + install                                 |                                              **10.8 + 74.8 ms** (15 calls) |
+| Attach latency (p50 / p95)                                        |                                                         511.0 / 1,001.1 ms |
+
+> Measured in a QEMU/KVM Windows 10 VM; bare-metal Windows x64 numbers are typically lower still.
 
 ---
 
