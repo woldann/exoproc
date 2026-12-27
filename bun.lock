@@ -19,10 +19,10 @@
       "dependencies": {
         "bun-nshm": "^0.7.1",
         "bun-nthread": "^0.8.1",
-        "bun-thunks": "^0.1.1",
         "bun-winapi": "^0.8.1",
         "bun-xffi": "^0.8.1",
         "exoproc-ipc": "^0.8.1",
+        "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
       },
       "devDependencies": {
@@ -85,11 +85,11 @@
       "name": "exoproc-hooks",
       "version": "0.1.1",
       "dependencies": {
-        "bun-thunks": "^0.1.1",
         "bun-winapi": "^0.8.1",
         "bun-xffi": "^0.8.1",
         "exoproc-accessors": "^0.8.1",
         "exoproc-ipc": "^0.8.1",
+        "exoproc-thunks": "^0.1.1",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -107,9 +107,9 @@
       "version": "0.7.2",
       "dependencies": {
         "bun-capstone": "^0.7.1",
-        "bun-thunks": "^0.1.1",
         "bun-winapi": "^0.8.1",
         "bun-xffi": "^0.8.1",
+        "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
       },
     },
@@ -126,9 +126,9 @@
       "name": "bun-nthread",
       "version": "0.8.1",
       "dependencies": {
-        "bun-thunks": "^0.1.1",
         "bun-winapi": "^0.8.1",
         "bun-xffi": "^0.8.1",
+        "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
       },
     },
@@ -140,7 +140,7 @@
       },
     },
     "packages/thunks": {
-      "name": "bun-thunks",
+      "name": "exoproc-thunks",
       "version": "0.1.1",
       "dependencies": {
         "bun-xffi": "^0.8.1",
@@ -324,8 +324,6 @@
 
     "bun-nthread": ["bun-nthread@workspace:packages/nthread"],
 
-    "bun-thunks": ["bun-thunks@workspace:packages/thunks"],
-
     "bun-types": ["bun-types@1.3.14", "", { "dependencies": { "@types/node": "*" } }, "sha512-4N0ig0fEomHt5R0KCFWjovxow98rIoRwKolrYdCcknNwMekCXRnWEUvgu5soYV8QXtVsrUD8B95MBOZGPvr6KQ=="],
 
     "bun-winapi": ["bun-winapi@workspace:packages/win32/api"],
@@ -429,6 +427,8 @@
     "exoproc-ipc": ["exoproc-ipc@workspace:packages/ipc"],
 
     "exoproc-plugin-sdk": ["exoproc-plugin-sdk@workspace:packages/plugin-sdk"],
+
+    "exoproc-thunks": ["exoproc-thunks@workspace:packages/thunks"],
 
     "exoproc-utils": ["exoproc-utils@workspace:packages/utils"],
 

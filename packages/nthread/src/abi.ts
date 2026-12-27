@@ -4,7 +4,7 @@ import {
   type CCallResult,
   type CFunction,
 } from 'bun-xffi';
-import { addRspRetThunk } from 'bun-thunks';
+import { addRspRetThunk } from 'exoproc-thunks';
 import type * as Native from 'bun-winapi';
 
 export function encodeU64LE(value: bigint): Buffer {

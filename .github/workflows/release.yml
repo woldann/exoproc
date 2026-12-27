@@ -179,7 +179,7 @@ jobs:
             gh release create "$TAG" \
               release-assets/exoproc.exe \
               --title "v$VER" \
-              --notes "Exoproc v$VER native Windows x64 Ahead-Of-Time (AOT) binary release — 20 core reverse engineering MCP tools + dynamic plugin system."
+              --notes "Exoproc v$VER native Windows x64 Ahead-Of-Time (AOT) binary release — 21 core reverse engineering MCP tools + dynamic plugin system."
           else
             gh release upload "$TAG" \
               release-assets/exoproc.exe \

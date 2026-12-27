@@ -1,5 +1,9 @@
 import { type IMemoryAccessor, resolveAddress } from 'bun-xffi';
-import { encodeRel32Jump, isWithinRel32, REL32_INSN_SIZE } from 'bun-thunks';
+import {
+  encodeRel32Jump,
+  isWithinRel32,
+  REL32_INSN_SIZE,
+} from 'exoproc-thunks';
 import {
   CapstoneX86,
   type Instruction,

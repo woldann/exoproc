@@ -85,7 +85,7 @@ function printBanner() {
   });
   console.log(
     `\n  ${pc.bold('Native Windows x64 Reverse Engineering & AI MCP Host')} ${pc.dim(`v${VERSION}`)}\n` +
-      `  ${pc.dim('21 core native tools (nthread, minhook, bun-thunks, TinyCC JIT, Capstone) + optional plugins.')}\n`,
+      `  ${pc.dim('21 core native tools (nthread, minhook, exoproc-thunks, TinyCC JIT, Capstone) + optional plugins.')}\n`,
   );
 }
 

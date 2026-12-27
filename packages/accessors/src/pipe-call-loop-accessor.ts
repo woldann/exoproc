@@ -27,7 +27,7 @@ import {
   createPipeCallLoopThunk,
   getThunkRegistry,
   type ThunkHandle,
-} from 'bun-thunks';
+} from 'exoproc-thunks';
 
 export type PipeCallLaunchMode = 'direct' | 'create-thread';
 

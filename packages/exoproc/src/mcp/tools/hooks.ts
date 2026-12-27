@@ -417,7 +417,7 @@ export interface InstallHookOptions {
 /**
  * Unified hook installer:
  * - `handler` is an address/symbol -> direct native detour (`5-byte JMP` + trampoline)
- * - `handler` is JS code -> live JS callback over shared NamedPipe (`bun-thunks`)
+ * - `handler` is JS code -> live JS callback over shared NamedPipe (`exoproc-thunks`)
  * - `handler` omitted -> passive JS `trace` mode (logs hits & calls original)
  */
 export async function installHook(options: InstallHookOptions): Promise<{

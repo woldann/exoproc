@@ -4,7 +4,7 @@
 
 ### Native Windows x64 Reverse Engineering & AI MCP Toolkit
 
-**One standalone executable (`exoproc.exe`) that connects AI agents directly to live Windows x64 processes — memory R/W, pattern scanning, MinHook detours & live JS hooks, thread hijacking (`nthread`), NamedPipe call loops (`bun-thunks`), TinyCC JIT, Capstone disassembly, and screenshots.**
+**One standalone executable (`exoproc.exe`) that connects AI agents directly to live Windows x64 processes — memory R/W, pattern scanning, MinHook detours & live JS hooks, thread hijacking (`nthread`), NamedPipe call loops (`exoproc-thunks`), TinyCC JIT, Capstone disassembly, and screenshots.**
 
 [![Bun](https://img.shields.io/badge/runtime-Bun_1.5.0+-fbf0df?style=flat-square&logo=bun&logoColor=14151a)](https://bun.sh)
 [![MCP](https://img.shields.io/badge/MCP-21_core_tools-5c4ee5?style=flat-square)](server.json)
@@ -72,7 +72,7 @@ Exoproc is a modular toolkit — use any package standalone without `exoproc` CL
 | `bun-xffi`           | C-ABI type system, memory accessors, structs/unions, `cimport`, and TinyCC JIT    |
 | `bun-winapi`         | Process, module, thread, handle, snapshot APIs, and abstract hook base classes    |
 | `bun-nthread`        | x64 thread redirection without `CreateRemoteThread` (async/sync, hibernation)     |
-| `bun-thunks`         | Deduplicated x64 thunk registry, gadget reuse, and NamedPipe call/hook bridges    |
+| `exoproc-thunks`     | Deduplicated x64 thunk registry, gadget reuse, and NamedPipe call/hook bridges    |
 | `bun-minhook`        | 5-byte relative `jmp` + relocated trampoline/detour engine with far-detour relays |
 | `exoproc-accessors`  | Composite host/middleware stacks, indirect call redirectors, pipe loops, lockable |
 | `exoproc-hooks`      | `DetourInterceptManager`, `InterceptDetourManager`, and hook capability adapters  |

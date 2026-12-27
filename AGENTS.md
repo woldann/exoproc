@@ -76,7 +76,7 @@ bun-nshm              (Win32 shared memory transport & de-elevated process spawn
   ^
 exoproc-asm           (x64 assembler & stub emitter)
   ^
-bun-thunks            (deduplicated x64 thunk registry, gadget reuse, call/hook pipe bridges)
+exoproc-thunks            (deduplicated x64 thunk registry, gadget reuse, call/hook pipe bridges)
   ^
 exoproc-ipc           (Named Pipe & Unix socket IPC helpers)
   ^

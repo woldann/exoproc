@@ -30,14 +30,14 @@ import {
   ThunkRegistry,
   type ThunkDef,
   type ThunkMemoryAdapter,
-} from 'bun-thunks';
+} from 'exoproc-thunks';
 import { AddressAccessMap } from 'exoproc-utils';
 import {
   buildCallBytes,
   buildCaptureAdapterThunkBytes,
   buildCaptureArgsBytes,
   maskFromArgTypes,
-} from 'bun-thunks/machine-code';
+} from 'exoproc-thunks/machine-code';
 
 function createMockMemory(base = 0x2000_0000n) {
   let cursor = base;
@@ -96,7 +96,7 @@ function createMockMemory(base = 0x2000_0000n) {
   };
 }
 
-describe('bun-thunks: linking & primitives', () => {
+describe('exoproc-thunks: linking & primitives', () => {
   test('checks rel32 bounds and encodes jump/call/far-relay accurately', () => {
     expect(isWithinRel32(0x1000n, 0x1000n + 0x7fffffffn)).toBe(true);
     expect(isWithinRel32(0x1000n, 0x1000n + 0x80000000n)).toBe(false);
@@ -180,7 +180,7 @@ describe('bun-thunks: linking & primitives', () => {
   });
 });
 
-describe('bun-thunks: ThunkRegistry', () => {
+describe('exoproc-thunks: ThunkRegistry', () => {
   test('reuses prebound system gadgets with zero allocation and never frees them', async () => {
     const mem = createMockMemory();
     const registry = new ThunkRegistry(mem.adapter);
@@ -352,7 +352,7 @@ describe('bun-thunks: ThunkRegistry', () => {
   });
 });
 
-describe('bun-thunks: ABI, call, and capture builders', () => {
+describe('exoproc-thunks: ABI, call, and capture builders', () => {
   test('computes GPR/XMM mask and packs args into 8-byte slots', () => {
     expect(maskFromArgTypes(['u64', 'f64', 'ptr', 'f32', 'f64'])).toBe(0b1010);
 
@@ -394,7 +394,7 @@ describe('bun-thunks: ABI, call, and capture builders', () => {
   });
 });
 
-describe('bun-thunks: defineThunk graph & auto-linking', () => {
+describe('exoproc-thunks: defineThunk graph & auto-linking', () => {
   test('auto-discovers requires, deduplicates calls, and chooses rel32 vs far FF 15', async () => {
     const mem = createMockMemory(0x2000_0000n);
     const registry = new ThunkRegistry(mem.adapter);

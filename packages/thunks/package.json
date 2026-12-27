@@ -1,5 +1,5 @@
 {
-  "name": "bun-thunks",
+  "name": "exoproc-thunks",
   "publishConfig": {
     "access": "public"
   },

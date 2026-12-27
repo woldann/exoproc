@@ -7,7 +7,7 @@ import {
   retThunk,
   spinThunk,
   type ThunkDef,
-} from 'bun-thunks';
+} from 'exoproc-thunks';
 import { globalAddressAccess } from 'exoproc-utils';
 import {
   registerStub,
@@ -130,7 +130,7 @@ export function registerSystemModulesForProcess(pid: number): void {
   }
 }
 
-/** Registers a concrete `ThreadStubs` set under canonical `bun-thunks` keys. */
+/** Registers a concrete `ThreadStubs` set under canonical `exoproc-thunks` keys. */
 export function registerThreadStubs(pid: number, stubs: ThreadStubs): void {
   registerSystemModulesForProcess(pid);
   registerStubAddress('transfer:spin', stubs.spinStub, pid);

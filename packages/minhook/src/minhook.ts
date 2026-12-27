@@ -12,7 +12,7 @@ import {
   encodeRel32Jump,
   FAR_RELAY_SIZE,
   isWithinRel32,
-} from 'bun-thunks';
+} from 'exoproc-thunks';
 import { CapstoneX86, type Instruction } from 'bun-capstone';
 import { buildTrampoline, JMP_PATCH_SIZE } from './trampoline.js';
 import { HookNotEnabledError } from './errors.js';

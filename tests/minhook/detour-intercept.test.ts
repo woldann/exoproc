@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MinHook } from 'bun-minhook';
-import { getThunkRegistry, installCallThunk } from 'bun-thunks';
+import { getThunkRegistry, installCallThunk } from 'exoproc-thunks';
 import { createAccessor } from 'exoproc-accessors';
 import { DetourInterceptManager, InterceptDetourManager } from 'exoproc-hooks';
 import {
@@ -11,7 +11,7 @@ import {
 } from 'bun-xffi';
 import { DummyProcess, getGlobalDummyProcess } from 'exoproc-dummy';
 
-describe('DetourInterceptManager (nhook-style JS hooks over MinHook + bun-thunks NamedPipe)', () => {
+describe('DetourInterceptManager (nhook-style JS hooks over MinHook + exoproc-thunks NamedPipe)', () => {
   const proc = getGlobalDummyProcess();
 
   test('intercepts remote calls into JS, supports callOriginal with mutated args, short-circuit return, and shares thunks across hooks', async () => {
@@ -133,7 +133,7 @@ describe('DetourInterceptManager (nhook-style JS hooks over MinHook + bun-thunks
     const mem = await createAccessor(targetProc.pid, {
       hostOptions: { timeoutMs: 20000 },
     });
-    // Use RemoteCallableMemoryAccessor + bun-thunks packed call dispatcher so
+    // Use RemoteCallableMemoryAccessor + exoproc-thunks packed call dispatcher so
     // arbitrary multi-arg C detours run on a separate thread (no deadlock with
     // the parked hit thread and no 1-arg CreateRemoteThread limitation).
     const rawCaller = new RemoteCallableMemoryAccessor(targetProc.pid);

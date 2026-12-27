@@ -7,7 +7,7 @@ The core FFI and native systems programming foundation of the
 C-ABI type system, memory accessor abstractions, a runtime **TinyCC** JIT, and
 struct/union layout calculations — all backed by real memory, local or remote.
 
-Everything else in Exoproc (`bun-winapi`, `bun-nthread`, `bun-thunks`,
+Everything else in Exoproc (`bun-winapi`, `bun-nthread`, `exoproc-thunks`,
 `bun-minhook`, `exoproc-accessors`, `exoproc-hooks`) is built on top of this package.
 
 ## Installation
@@ -124,7 +124,7 @@ console.log(Kernel32.symbols.GetCurrentThreadId());
 | `bun-xffi`          | **You are here** — FFI foundation: accessors, structs, JIT          |
 | `bun-winapi`        | Ergonomic process / memory / thread / module / snapshot APIs        |
 | `bun-nthread`       | x64 thread redirection — remote calls without `CreateRemoteThread`  |
-| `bun-thunks`        | Deduplicated x64 thunk registry & NamedPipe call/hook bridges       |
+| `exoproc-thunks`    | Deduplicated x64 thunk registry & NamedPipe call/hook bridges       |
 | `bun-minhook`       | Real 5-byte `jmp` + trampoline/detour hooking                       |
 | `exoproc-accessors` | Composite host/middleware stacks & lockable pipe-call accessors     |
 | `exoproc-hooks`     | Hook bridges & adapters (`DetourInterceptManager` / `hook-adapter`) |

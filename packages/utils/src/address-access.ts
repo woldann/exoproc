@@ -35,7 +35,7 @@ function normalizeModuleName(moduleName: string): string {
 
 /**
  * Generic, zero-hot-path address visibility tracker shared across packages
- * (`bun-thunks`, `bun-nshm`, `bun-nthread`, `bun-minhook`, `exoproc-accessors`).
+ * (`exoproc-thunks`, `bun-nshm`, `bun-nthread`, `bun-minhook`, `exoproc-accessors`).
  *
  * Queried only at link / lookup time so normal `Pointer` reads/writes keep
  * full native speed with zero per-access overhead.

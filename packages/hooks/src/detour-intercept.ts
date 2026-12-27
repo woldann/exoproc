@@ -11,7 +11,7 @@ import {
   HOOK_RESUME_SIZE,
   HOOK_SUBTYPE,
   type ThunkHandle,
-} from 'bun-thunks';
+} from 'exoproc-thunks';
 import {
   createCFunction,
   Kernel32Impl,
@@ -47,7 +47,7 @@ export interface DetourInterceptOptions {
 
 /**
  * `nhook`-style handle wrapping any underlying `DetourHook` (e.g. `MinHook`).
- * Calling `hook.enable()` installs the `bun-thunks` NamedPipe bridge
+ * Calling `hook.enable()` installs the `exoproc-thunks` NamedPipe bridge
  * automatically — no detour argument required.
  */
 export class DetourInterceptHook<
@@ -117,7 +117,7 @@ function installKernel32ImportResolver(
 /**
  * Adapts any detour-based `HookManager` (such as `MinHook`) into the
  * `nhook`-style `PollableHookManager` + `InterceptHookManager` API using
- * `bun-thunks` and a single multi-instance NamedPipe endpoint (one TLS pipe
+ * `exoproc-thunks` and a single multi-instance NamedPipe endpoint (one TLS pipe
  * `HANDLE` per target thread — lock-free and deadlock-free).
  */
 export class DetourInterceptManager<

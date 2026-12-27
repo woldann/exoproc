@@ -47,7 +47,7 @@
     "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
-    "bun-thunks": "^0.1.1",
+    "exoproc-thunks": "^0.1.1",
     "bun-winapi": "^0.8.1",
     "bun-xffi": "^0.8.1",
     "exoproc-utils": "^0.8.1"
