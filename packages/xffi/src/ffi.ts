@@ -5,6 +5,7 @@ import {
   type StructSchema,
 } from './types.js';
 import type { IMemoryAccessor, ISyncMemoryAccessor } from './iaccessor.js';
+import { localMemoryAccessor } from './pointer.js';
 
 export interface ComputedStructField {
   type: any;
@@ -261,29 +262,6 @@ export function sizeof(type: any): number {
   }
 }
 
-let cachedLocalMemoryAccessor: any = null;
-
-function getLocalMemoryAccessor(): any {
-  if (!cachedLocalMemoryAccessor) {
-    if ((globalThis as any).__localMemoryAccessor) {
-      cachedLocalMemoryAccessor = (globalThis as any).__localMemoryAccessor;
-    } else {
-      try {
-        // Use globalThis or require to dynamically resolve without circular module compilation error
-        const req =
-          (globalThis as any).require ||
-          (typeof require !== 'undefined' ? require : null);
-        if (req) {
-          cachedLocalMemoryAccessor = req('./pointer.js').localMemoryAccessor;
-        }
-      } catch {
-        // Fallback
-      }
-    }
-  }
-  return cachedLocalMemoryAccessor;
-}
-
 export async function readString(
   address: unknown,
   options?: {
@@ -297,7 +275,7 @@ export async function readString(
 
   const size = options?.size;
   const encoding = options?.encoding ?? 'utf8';
-  const accessor = options?.accessor ?? getLocalMemoryAccessor();
+  const accessor = options?.accessor ?? localMemoryAccessor;
 
   if (!accessor) {
     throw new Error('Local memory accessor is not initialized');
@@ -322,7 +300,6 @@ export async function readString(
     let result = Buffer.alloc(0);
     let currentOffset = 0;
     const chunk = 256;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const buf = await accessor.read(addr, chunk, currentOffset);
       if (buf.length === 0) break;
@@ -355,7 +332,6 @@ export async function readString(
     let result = Buffer.alloc(0);
     let currentOffset = 0;
     const chunk = 256;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const buf = await accessor.read(addr, chunk, currentOffset);
       if (buf.length === 0) break;
@@ -384,7 +360,7 @@ export function readStringSync(
 
   const size = options?.size;
   const encoding = options?.encoding ?? 'utf8';
-  const accessor = options?.accessor ?? getLocalMemoryAccessor();
+  const accessor = options?.accessor ?? localMemoryAccessor;
 
   if (!accessor) {
     throw new Error('Local memory accessor is not initialized');
@@ -409,7 +385,6 @@ export function readStringSync(
     let result = Buffer.alloc(0);
     let currentOffset = 0;
     const chunk = 256;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const buf = accessor.readSync(addr, chunk, currentOffset);
       if (buf.length === 0) break;
@@ -442,7 +417,6 @@ export function readStringSync(
     let result = Buffer.alloc(0);
     let currentOffset = 0;
     const chunk = 256;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const buf = accessor.readSync(addr, chunk, currentOffset);
       if (buf.length === 0) break;

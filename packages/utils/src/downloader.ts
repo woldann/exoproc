@@ -169,7 +169,7 @@ function runDownloadSubprocess(
 
 export function downloadFileSync(url: string, destPath: string): void {
   ensureParentDir(destPath);
-  const dlScript = `fetch(${JSON.stringify(url)}).then(r=>{if(!r.ok)process.exit(1);return r.arrayBuffer()}).then(ab=>{require('node:fs').writeFileSync(${JSON.stringify(destPath)},Buffer.from(ab));process.exit(0)}).catch(()=>process.exit(1))`;
+  const dlScript = `fetch(${JSON.stringify(url)}).then(async r=>{if(!r.ok)process.exit(1);await Bun.write(${JSON.stringify(destPath)},await r.arrayBuffer());process.exit(0)}).catch(()=>process.exit(1))`;
 
   const execPath = process.execPath;
   if (execPath) {

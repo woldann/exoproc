@@ -15,6 +15,7 @@ import {
   SyncNativePointer,
   NativePointer,
   cimport,
+  cmachinecode,
   CType,
   type AddressLike,
   type ISyncMemoryAccessor,
@@ -623,8 +624,6 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
   });
 
   test('should support running machineCode via cmachinecode + accessor.call', async () => {
-    const { cmachinecode } =
-      await import('../../packages/xffi/src/cmachinecode.js');
     const sc = cmachinecode({
       source: 'return arg0 + arg1;',
       returns: 'i32',
@@ -641,8 +640,6 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
   });
 
   test('should support machineCode allocation and calling via accessor.call with automatic machineCode resolution', async () => {
-    const { cmachinecode } =
-      await import('../../packages/xffi/src/cmachinecode.js');
     const localSc = cmachinecode({
       source: 'return arg0 * arg1;',
       returns: 'i32',
