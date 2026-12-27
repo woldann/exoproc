@@ -212,6 +212,25 @@ export async function execute<T = unknown>(
 }
 
 /**
+ * Runs a callback with `accessor` bound as the active async context without
+ * rebuilding the full Win32 runner scope (ideal for hot hook callbacks whose
+ * scope was compiled once at install time).
+ */
+export function runWithAccessor<T>(
+  accessor: IMemoryAccessor,
+  fn: () => Promise<T> | T,
+  options: { sync?: boolean; preferUnicode?: boolean } = {},
+): Promise<T> | T {
+  const ctx: AccessorContext = {
+    accessor,
+    isSync: Boolean(options.sync),
+    inCall: false,
+    preferUnicode: options.preferUnicode ?? true,
+  };
+  return getStorage().run(ctx, fn);
+}
+
+/**
  * Executes a function with `inCall: true` flag set in the active context.
  * Used internally by CFunction wrappers to avoid re-entrant loops when an accessor
  * internally invokes helper CFunctions.
