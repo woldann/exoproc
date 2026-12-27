@@ -43,7 +43,7 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
   - `execute_command` — run a shell command and capture stdout, stderr, exit code.
 - **Session Lifecycle**
   - `open_accessor({ pid, sharedMemory?, savePath? })` — attach to a target process via `nthread` hijacking. While open, the hijacked thread (often the target UI thread) is parked at a spin stub, so external synchronous `SendMessageW` calls to that window block until `close_accessor` (use `execute_code` or async `PostMessageW` while attached).
-  - `close_accessor({ session? })` — restore target thread execution & hooks and remove the session file.
+  - `close_accessor({ session?, keepHooks? })` — restore target thread execution and remove the session file. Removes hooks by default; pass `keepHooks: true` to release the UI thread while keeping native detours (work even after host exit) or JS hooks (work while host runs) active.
 - **Memory**
   - `read_memory({ address, size, session? })` — returns hex bytes, ASCII, `uint32`, and `uint64` (`address` in hex, e.g. `"0x7ff7a1230000"`).
   - `write_memory({ address, hex, session? })` — parameter is `hex` (e.g. `"90 90 90"` or `"909090"`), not `bytes` or `data`.

@@ -280,13 +280,19 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'close_accessor',
-    'Close the currently active accessor session, restore target thread execution & hooks, and clean up session files.',
+    'Close the currently active accessor session, restore target thread execution, and clean up session files. Removes installed hooks by default; pass `keepHooks: true` to unpark/release the target thread while leaving native detours (persistent even after host exit) or JS hooks (live while host runs) active.',
     {
       session: z
         .union([z.string(), z.number()])
         .optional()
         .describe(
           'Optional session identifier or PID (defaults to currently active session)',
+        ),
+      keepHooks: z
+        .boolean()
+        .optional()
+        .describe(
+          'If true, restore target thread execution without removing installed hooks (lets user interact with the live UI/game while hooks fire).',
         ),
     },
     async (args) => {

@@ -220,7 +220,8 @@ export async function resolveAccessor(
  */
 export async function closeAccessor(options?: {
   session?: string | number;
-}): Promise<{ success: boolean; message: string }> {
+  keepHooks?: boolean;
+}): Promise<{ success: boolean; message: string; keptHooks?: boolean }> {
   const current = getActiveSession();
   if (!current) {
     return {
@@ -277,12 +278,15 @@ export async function closeAccessor(options?: {
       );
     });
 
-  // Run registered cleanup hooks (MinHook / JS intercept restoration, etc.)
-  for (const hook of closeHooks) {
-    try {
-      await withTimeout(Promise.resolve(hook(s.pid, s.accessor)), 5000);
-    } catch (err) {
-      console.error('[closeAccessor] cleanup hook error:', err);
+  // Run registered cleanup hooks unless caller explicitly asked to keep hooks live
+  // (e.g. detach UI thread so physical keyboard/mouse hits installed native or JS hooks).
+  if (!options?.keepHooks) {
+    for (const hook of closeHooks) {
+      try {
+        await withTimeout(Promise.resolve(hook(s.pid, s.accessor)), 5000);
+      } catch (err) {
+        console.error('[closeAccessor] cleanup hook error:', err);
+      }
     }
   }
 
@@ -304,6 +308,9 @@ export async function closeAccessor(options?: {
 
   return {
     success: true,
-    message: `Session "${s.sessionId}" (PID: ${s.pid}) closed and thread execution restored successfully.`,
+    keptHooks: Boolean(options?.keepHooks),
+    message: options?.keepHooks
+      ? `Session "${s.sessionId}" (PID: ${s.pid}) detached and thread execution restored (hooks kept active).`
+      : `Session "${s.sessionId}" (PID: ${s.pid}) closed and thread execution restored successfully.`,
   };
 }
