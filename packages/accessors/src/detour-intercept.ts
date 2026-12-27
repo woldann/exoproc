@@ -1,6 +1,7 @@
 import net from 'node:net';
 import * as Native from 'bun-winapi';
 import {
+  createAccessorMemoryAdapter,
   createHookBridgeThunk,
   getThunkRegistry,
   HOOK_ACTION,
@@ -225,7 +226,9 @@ export class DetourInterceptManager<
         argTypes,
         returns,
       });
-      hook.bridgeHandle = await getThunkRegistry(callable).load(bridgeDef);
+      const registry = getThunkRegistry(callable);
+      registry.rebindMemory(createAccessorMemoryAdapter(callable));
+      hook.bridgeHandle = await registry.load(bridgeDef);
     }
 
     const bridgeFn = createCFunction(
@@ -258,6 +261,12 @@ export class DetourInterceptManager<
     if (hook.enabled) await this.disable(memory, hook);
     await this.inner.destroy(memory, hook.inner);
     if (hook.bridgeHandle) {
+      const callable = memory as ICallableMemoryAccessor;
+      if (typeof callable.free === 'function') {
+        getThunkRegistry(callable).rebindMemory(
+          createAccessorMemoryAdapter(callable),
+        );
+      }
       await hook.bridgeHandle.release();
       hook.bridgeHandle = undefined;
     }
