@@ -77,9 +77,11 @@ interface PendingWait {
  * "is it initialized yet" non-null assertion anywhere.
  */
 interface WaiterRuntime {
+  readonly worker: Worker;
   readonly table: WaiterTable;
   readonly wakeHandle: bigint;
   readonly pending: (PendingWait | undefined)[];
+  activeWaits: number;
 }
 
 function handleWorkerMessage(runtime: WaiterRuntime, e: MessageEvent): void {
@@ -104,6 +106,11 @@ function handleWorkerMessage(runtime: WaiterRuntime, e: MessageEvent): void {
   acquireWaiterLock(runtime.table.lock);
   runtime.table.occupied[slot] = 0;
   releaseWaiterLock(runtime.table.lock);
+
+  runtime.activeWaits--;
+  if (runtime.activeWaits === 0) {
+    (runtime.worker as any).unref?.();
+  }
 
   entry.resolve(outcome);
 }
@@ -169,9 +176,13 @@ function ensureStarted(): Promise<WaiterRuntime | null> {
     runtimePromise = Promise.resolve(null);
     return runtimePromise;
   }
-  (w as any).unref?.();
-
-  const runtime: WaiterRuntime = { table, wakeHandle, pending };
+  const runtime: WaiterRuntime = {
+    worker: w,
+    table,
+    wakeHandle,
+    pending,
+    activeWaits: 0,
+  };
 
   runtimePromise = new Promise<WaiterRuntime | null>((resolveReady) => {
     let settled = false;
@@ -243,6 +254,9 @@ export async function waitAsync(
   const slot = findFreeSlot(table);
   if (slot === -1) {
     releaseWaiterLock(table.lock);
+    if (runtime.activeWaits === 0) {
+      (runtime.worker as any).unref?.();
+    }
     return waitAsyncPolling(handle, timeoutMs);
   }
   table.occupied[slot] = 1;
@@ -251,6 +265,11 @@ export async function waitAsync(
   const generation = (table.generation[slot] =
     (table.generation[slot]! + 1) >>> 0);
   releaseWaiterLock(table.lock);
+
+  if (runtime.activeWaits === 0) {
+    (runtime.worker as any).ref?.();
+  }
+  runtime.activeWaits++;
 
   Kernel32Impl.SetEvent(wakeHandle);
 
