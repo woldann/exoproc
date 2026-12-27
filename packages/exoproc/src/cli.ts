@@ -37,6 +37,7 @@ import {
 import { commandPlugin } from './commands/plugin.js';
 import { main as runMcp } from './mcp/index.js';
 import { createCoreServices } from './mcp/server.js';
+import { createSdkServices } from './sdk.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const VERSION = pkg.version;
@@ -488,7 +489,10 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
     const loaded = await loadConfiguredPlugins(entries);
     const host = new PluginHost({
       hostVersion: VERSION,
-      services: { 'exoproc.core': createCoreServices() },
+      services: {
+        'exoproc.core': createCoreServices(),
+        'exoproc.sdk': createSdkServices(),
+      },
     });
     await host.initialize(loaded.plugins, {
       disabledNames: loaded.disabledNames,

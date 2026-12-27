@@ -19,6 +19,10 @@
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js"
     },
+    "./sdk": {
+      "types": "./dist/sdk.d.ts",
+      "import": "./dist/sdk.js"
+    },
     "./setup": {
       "types": "./dist/setup/index.d.ts",
       "import": "./dist/setup/index.js"
@@ -77,6 +81,7 @@
     "bun-capstone": "^0.7.1",
     "exoproc-accessors": "^0.8.1",
     "exoproc-hooks": "^0.1.1",
+    "exoproc-thunks": "^0.1.1",
     "exoproc-ipc": "^0.8.1",
     "exoproc-asm": "^0.7.1",
     "win32-abi": "^0.7.2"

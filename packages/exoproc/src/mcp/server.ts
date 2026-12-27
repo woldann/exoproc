@@ -9,6 +9,7 @@ import {
   type ExoprocPlugin,
 } from 'exoproc-plugin-sdk';
 import pkg from '../../package.json' with { type: 'json' };
+import { createSdkServices } from '../sdk.js';
 import * as compileTools from './tools/compile.js';
 import * as desktopTools from './tools/desktop.js';
 import * as executionTools from './tools/execution.js';
@@ -778,7 +779,10 @@ export function createMcpServer(
   }
   const host = new PluginHost({
     hostVersion: pkg.version,
-    services: { 'exoproc.core': createCoreServices() },
+    services: {
+      'exoproc.core': createCoreServices(),
+      'exoproc.sdk': createSdkServices(),
+    },
   });
   host.initializeSync(options.plugins ?? []);
   return buildServerWithHost(host);
@@ -799,7 +803,10 @@ export async function createMcpServerAsync(
 ): Promise<{ server: McpServer; host: PluginHost }> {
   const host = new PluginHost({
     hostVersion: pkg.version,
-    services: { 'exoproc.core': createCoreServices() },
+    services: {
+      'exoproc.core': createCoreServices(),
+      'exoproc.sdk': createSdkServices(),
+    },
   });
   const basePlugins = options.plugins ?? [];
   const byName = new Map<string, ExoprocPlugin>();

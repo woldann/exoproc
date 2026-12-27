@@ -75,6 +75,7 @@
         "exoproc-hooks": "^0.1.1",
         "exoproc-ipc": "^0.8.1",
         "exoproc-plugin-sdk": "^0.2.1",
+        "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
         "picocolors": "^1.1.1",
         "win32-abi": "^0.7.2",
