@@ -194,10 +194,10 @@ describe('exoproc-plugin-sdk', () => {
     }
   });
 
-  test('exoproc-mcp core loads only 20 native tools by default and mounts dependent plugins dynamically', () => {
+  test('exoproc-mcp core loads only 21 native tools by default and mounts dependent plugins dynamically', () => {
     const coreOnly = mcp.createMcpServer() as any;
     const coreTools = Object.keys(coreOnly._registeredTools ?? {});
-    expect(coreTools.length).toBe(20);
+    expect(coreTools.length).toBe(21);
     expect(coreTools.includes('list_processes')).toBe(true);
     expect(coreTools.includes('mc_find')).toBe(false);
     expect(coreTools.includes('jvm_inspect_jar')).toBe(false);
@@ -226,7 +226,7 @@ describe('exoproc-plugin-sdk', () => {
       plugins: [mockMc, mockJava],
     }) as any;
     const loadedTools = Object.keys(withPlugins._registeredTools ?? {});
-    expect(loadedTools.length).toBe(22);
+    expect(loadedTools.length).toBe(23);
     expect(loadedTools.includes('jvm_mock')).toBe(true);
     expect(loadedTools.includes('mc_mock')).toBe(true);
   });
