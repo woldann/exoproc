@@ -1,5 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { compileC } from '../mcp/tools/compile.js';
+import { listWindows, takeScreenshot } from '../mcp/tools/desktop.js';
+import { executeCode, executeLocalCode } from '../mcp/tools/execution.js';
+import { listProcesses } from '../mcp/tools/process.js';
+import { closeAccessor, openAccessor } from '../mcp/tools/session.js';
 
 export interface ScreenshotCliOptions {
   outputPath?: string;
@@ -38,7 +43,6 @@ function printExecResult(
 export async function commandPs(
   options: { json?: boolean } = {},
 ): Promise<void> {
-  const { listProcesses } = await import('../mcp/index.js');
   const procs = await listProcesses();
   if (options.json) {
     console.log(JSON.stringify(procs, null, 2));
@@ -56,7 +60,6 @@ export async function commandPs(
 export async function commandWindows(
   options: { json?: boolean } = {},
 ): Promise<void> {
-  const { listWindows } = await import('../mcp/index.js');
   const wins = await listWindows();
   if (options.json) {
     console.log(JSON.stringify(wins, null, 2));
@@ -80,7 +83,6 @@ export async function commandWindows(
 export async function commandScreenshot(
   options: ScreenshotCliOptions,
 ): Promise<void> {
-  const { takeScreenshot } = await import('../mcp/index.js');
   const result = await takeScreenshot(options);
   if (result.success) {
     console.log(
@@ -97,7 +99,6 @@ export async function commandRun(scriptPath: string): Promise<void> {
     console.error(`Script not found: ${absPath}`);
     process.exit(1);
   }
-  const { executeLocalCode } = await import('../mcp/index.js');
   const res = await executeLocalCode({ code: readFileSync(absPath, 'utf8') });
   printExecResult(res);
   if (!res.success) {
@@ -107,8 +108,6 @@ export async function commandRun(scriptPath: string): Promise<void> {
 }
 
 export async function commandExec(options: ExecCliOptions): Promise<void> {
-  const { executeLocalCode, executeCode, openAccessor, closeAccessor } =
-    await import('../mcp/index.js');
   if (!options.pid) {
     printExecResult(
       await executeLocalCode({ code: options.code }),
@@ -130,7 +129,6 @@ export async function commandExec(options: ExecCliOptions): Promise<void> {
 export async function commandCompile(
   options: CompileCliOptions,
 ): Promise<void> {
-  const { compileC } = await import('../mcp/index.js');
   const code = existsSync(options.codeOrPath)
     ? readFileSync(options.codeOrPath, 'utf8')
     : options.codeOrPath;

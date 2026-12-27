@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-import { realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   intro,
@@ -13,6 +14,11 @@ import {
 } from '@clack/prompts';
 import pc from 'picocolors';
 import {
+  PluginHost,
+  loadConfiguredPlugins,
+  resolveConfiguredPlugins,
+} from 'exoproc-plugin-sdk';
+import {
   runSetup,
   createSetupContext,
   detectClients,
@@ -20,6 +26,17 @@ import {
   SUPPORTED_CLIENTS,
 } from './setup/index.js';
 import { runDoctor } from './doctor/index.js';
+import {
+  commandCompile,
+  commandExec,
+  commandPs,
+  commandRun,
+  commandScreenshot,
+  commandWindows,
+} from './commands/native.js';
+import { commandPlugin } from './commands/plugin.js';
+import { main as runMcp } from './mcp/index.js';
+import { createCoreServices } from './mcp/server.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const VERSION = pkg.version;
@@ -165,8 +182,6 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
         process.exit(1);
       }
       const buf = Buffer.from(await res.arrayBuffer());
-      const { writeFileSync, mkdirSync, existsSync } = await import('node:fs');
-      const { dirname } = await import('node:path');
       const dir = dirname(destPath);
       if (dir && dir !== '.' && !existsSync(dir)) {
         mkdirSync(dir, { recursive: true });
@@ -212,7 +227,6 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 
   if (!cmd || isSetupFlag) {
     if (isAotBinary() && !isSetupFlag) {
-      const { main: runMcp } = await import('./mcp/index.js');
       process.argv = [process.argv[0]!, process.argv[1]!, ...args];
       await runMcp();
       return;
@@ -222,7 +236,6 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
     args = isSetupFlag ? ['setup', ...args] : ['setup'];
     cmd = 'setup';
   } else if (cmd === 'mcp' || cmd === '--mcp') {
-    const { main: runMcp } = await import('./mcp/index.js');
     process.argv = [process.argv[0]!, process.argv[1]!, ...args.slice(1)];
     await runMcp();
     return;
@@ -392,13 +405,11 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   }
 
   if (cmd === 'ps' || cmd === 'list-processes') {
-    const { commandPs } = await import('./commands/native.js');
     await commandPs({ json: isJson });
     return;
   }
 
   if (cmd === 'windows' || cmd === 'list-windows') {
-    const { commandWindows } = await import('./commands/native.js');
     await commandWindows({ json: isJson });
     return;
   }
@@ -415,7 +426,6 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       else if (!a.startsWith('-')) outputPath = a;
     }
 
-    const { commandScreenshot } = await import('./commands/native.js');
     await commandScreenshot({ outputPath, pid, title });
     return;
   }
@@ -437,7 +447,6 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify a C source file or -e "source code"');
       process.exit(1);
     }
-    const { commandCompile } = await import('./commands/native.js');
     await commandCompile({ codeOrPath: source, json: isJson });
     return;
   }
@@ -454,13 +463,11 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify code string to execute');
       process.exit(1);
     }
-    const { commandExec } = await import('./commands/native.js');
     await commandExec({ code, pid, json: isJson });
     return;
   }
 
   if (cmd === 'plugin' || cmd === 'plugins') {
-    const { commandPlugin } = await import('./commands/plugin.js');
     await commandPlugin(args.slice(1));
     return;
   }
@@ -471,18 +478,14 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
       console.error('Error: specify script path to run');
       process.exit(1);
     }
-    const { commandRun } = await import('./commands/native.js');
     await commandRun(script);
     return;
   }
 
   // Dispatch plugin-registered CLI commands dynamically
-  const { PluginHost, loadConfiguredPlugins, resolveConfiguredPlugins } =
-    await import('exoproc-plugin-sdk');
   const entries = resolveConfiguredPlugins();
   if (entries.length > 0) {
     const loaded = await loadConfiguredPlugins(entries);
-    const { createCoreServices } = await import('./mcp/server.js');
     const host = new PluginHost({
       hostVersion: VERSION,
       services: { 'exoproc.core': createCoreServices() },

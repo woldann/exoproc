@@ -9,6 +9,14 @@ import {
   type ExoprocPlugin,
 } from 'exoproc-plugin-sdk';
 import pkg from '../../package.json' with { type: 'json' };
+import * as compileTools from './tools/compile.js';
+import * as desktopTools from './tools/desktop.js';
+import * as executionTools from './tools/execution.js';
+import * as hooksTools from './tools/hooks.js';
+import * as memoryTools from './tools/memory.js';
+import * as nthreadTools from './tools/nthread.js';
+import * as processTools from './tools/process.js';
+import * as sessionTools from './tools/session.js';
 
 export const textResponse = (data: unknown) => ({
   content: [
@@ -88,14 +96,14 @@ export interface CreateMcpServerOptions {
  */
 export function createCoreServices() {
   return {
-    session: () => import('./tools/session.js'),
-    process: () => import('./tools/process.js'),
-    desktop: () => import('./tools/desktop.js'),
-    memory: () => import('./tools/memory.js'),
-    hooks: () => import('./tools/hooks.js'),
-    nthread: () => import('./tools/nthread.js'),
-    compile: () => import('./tools/compile.js'),
-    execution: () => import('./tools/execution.js'),
+    session: async () => sessionTools,
+    process: async () => processTools,
+    desktop: async () => desktopTools,
+    memory: async () => memoryTools,
+    hooks: async () => hooksTools,
+    nthread: async () => nthreadTools,
+    compile: async () => compileTools,
+    execution: async () => executionTools,
   };
 }
 
@@ -177,8 +185,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
     'List all running processes with their PID and executable name.',
     {},
     async () => {
-      const { listProcesses } = await import('./tools/process.js');
-      const processes = await listProcesses();
+      const processes = await processTools.listProcesses();
       return { count: processes.length, processes };
     },
   );
@@ -214,8 +221,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
       cwd: z.string().optional().describe('Optional working directory'),
     },
     async (args) => {
-      const { spawnProcess } = await import('./tools/process.js');
-      return await spawnProcess(args);
+      return await processTools.spawnProcess(args);
     },
   );
 
@@ -238,8 +244,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Optional working directory for command execution'),
     },
     async (args) => {
-      const { executeCommand } = await import('./tools/process.js');
-      return await executeCommand(args);
+      return await processTools.executeCommand(args);
     },
   );
 
@@ -267,8 +272,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { openAccessor } = await import('./tools/session.js');
-      return await openAccessor(args as any);
+      return await sessionTools.openAccessor(args as any);
     },
   );
 
@@ -290,8 +294,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { closeAccessor } = await import('./tools/session.js');
-      return await closeAccessor(args);
+      return await sessionTools.closeAccessor(args);
     },
   );
 
@@ -312,8 +315,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
       size: z.number().describe('Number of bytes to read'),
     },
     async (args) => {
-      const { readMemory } = await import('./tools/memory.js');
-      return await readMemory(args);
+      return await memoryTools.readMemory(args);
     },
   );
 
@@ -335,8 +337,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Hex bytes to write (e.g. "90 90 90" or "909090")'),
     },
     async (args) => {
-      const { writeMemory } = await import('./tools/memory.js');
-      return await writeMemory(args);
+      return await memoryTools.writeMemory(args);
     },
   );
 
@@ -371,8 +372,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Maximum matches to return (default: 100)'),
     },
     async (args) => {
-      const { scanPattern } = await import('./tools/memory.js');
-      return await scanPattern(args);
+      return await memoryTools.scanPattern(args);
     },
   );
 
@@ -395,8 +395,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { allocateMemory } = await import('./tools/memory.js');
-      return await allocateMemory(args);
+      return await memoryTools.allocateMemory(args);
     },
   );
 
@@ -406,8 +405,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
     'List all active hooks (native detours, JS intercepts, and trace hooks) including engine and hitCount.',
     {},
     async () => {
-      const { listHooks } = await import('./tools/hooks.js');
-      return listHooks();
+      return hooksTools.listHooks();
     },
   );
 
@@ -462,8 +460,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { installHook } = await import('./tools/hooks.js');
-      return await installHook(args);
+      return await hooksTools.installHook(args);
     },
   );
 
@@ -489,8 +486,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Clear matched events after reading (default false).'),
     },
     async (args) => {
-      const { getHookEvents } = await import('./tools/hooks.js');
-      return getHookEvents(args);
+      return hooksTools.getHookEvents(args);
     },
   );
 
@@ -511,8 +507,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { removeHook } = await import('./tools/hooks.js');
-      return await removeHook(args);
+      return await hooksTools.removeHook(args);
     },
   );
 
@@ -569,8 +564,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Return type (default: "ptr")'),
     },
     async (args) => {
-      const { nthreadCall } = await import('./tools/nthread.js');
-      return await nthreadCall(args);
+      return await nthreadTools.nthreadCall(args);
     },
   );
 
@@ -609,8 +603,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Execution timeout in milliseconds (default: 15000)'),
     },
     async (args) => {
-      const { executeCode } = await import('./tools/execution.js');
-      return await executeCode(args);
+      return await executionTools.executeCode(args);
     },
   );
 
@@ -633,8 +626,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Execution timeout in milliseconds (default: 15000)'),
     },
     async (args) => {
-      const { executeLocalCode } = await import('./tools/execution.js');
-      return await executeLocalCode(args);
+      return await executionTools.executeLocalCode(args);
     },
   );
 
@@ -652,8 +644,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Base virtual address (default: "0x1000")'),
     },
     async (args) => {
-      const { disassembleBytes } = await import('./tools/compile.js');
-      return await disassembleBytes(args);
+      return await compileTools.disassembleBytes(args);
     },
   );
 
@@ -710,8 +701,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
     'Compile C source code into relocatable x86_64 machine code / shellcode bytes using TinyCC JIT compiler, with automatic Win32 symbol resolution and optional Capstone disassembly.',
     compileCSchema,
     async (args) => {
-      const { compileC } = await import('./tools/compile.js');
-      return await compileC(args);
+      return await compileTools.compileC(args);
     },
   );
 
@@ -720,8 +710,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
     'Compile C source code into relocatable x86_64 shellcode / machine code bytes using TinyCC JIT compiler, with automatic Win32 symbol resolution and optional Capstone disassembly.',
     compileCSchema,
     async (args) => {
-      const { compileC } = await import('./tools/compile.js');
-      return await compileC(args);
+      return await compileTools.compileC(args);
     },
   );
 
@@ -742,8 +731,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Include hidden system IME windows (default: false)'),
     },
     async (args) => {
-      const { listWindows } = await import('./tools/desktop.js');
-      const windows = await listWindows(args);
+      const windows = await desktopTools.listWindows(args);
       return {
         count: windows.length,
         windows,
@@ -776,8 +764,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { takeScreenshot } = await import('./tools/desktop.js');
-      return await takeScreenshot({
+      return await desktopTools.takeScreenshot({
         ...args,
         outputPath: args.outputPath ?? args.savePath,
       });
