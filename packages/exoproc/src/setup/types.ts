@@ -28,6 +28,7 @@ export interface SetupOptions {
   clients?: string[];
   dryRun?: boolean;
   command?: string[];
+  home?: string;
   skillOnly?: boolean;
   dev?: boolean;
 }

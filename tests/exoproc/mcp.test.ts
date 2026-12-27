@@ -8,6 +8,8 @@ const {
   listProcesses,
   disassembleBytes,
   listHooks,
+  isNativeDetourSpec,
+  resolveAbiSignature,
   executeLocalCode,
   spawnProcess,
   executeCommand,
@@ -64,6 +66,29 @@ describe('exoproc-mcp', () => {
     assert.equal(res.logs[1], 'Result computation: 300');
   });
 
+  it('forcefully cancels blocking Win32 calls in executeLocalCode on timeoutMs', async () => {
+    const started = performance.now();
+    const res = await executeLocalCode({
+      timeoutMs: 400,
+      code: `
+        await Sleep(5000);
+        return "should-not-finish";
+      `,
+    });
+    const elapsed = performance.now() - started;
+
+    assert.equal(res.success, false);
+    assert.match(String(res.result?.error ?? ''), /timed out/i);
+    assert.ok(elapsed < 2500, `expected early timeout, got ${elapsed}ms`);
+
+    // Global worker accessor must recover cleanly right after a timeout reset
+    const after = await executeLocalCode({
+      code: `return await GetCurrentProcessId();`,
+    });
+    assert.equal(after.success, true);
+    assert.equal(Number(after.result), process.pid);
+  });
+
   it('lists host processes', async () => {
     const procs = await listProcesses();
     assert.ok(Array.isArray(procs));
@@ -81,7 +106,53 @@ describe('exoproc-mcp', () => {
 
   it('lists active hooks correctly when none installed', () => {
     const hooks = listHooks();
-    assert.deepEqual(hooks, { minhooks: [] });
+    assert.deepEqual(hooks, { hooks: [] });
+  });
+
+  it('auto-infers win32-abi signatures and owning DLL for hook_install targets', () => {
+    const sm = resolveAbiSignature('user32.dll!SendMessageW');
+    assert.ok(sm);
+    assert.equal(sm.dll, 'user32.dll');
+    assert.equal(sm.args.length, 4);
+    // Ensure human-readable type names (never numeric FFIType enum strings like "8"/"6")
+    for (const t of [...sm.args, sm.returns]) {
+      assert.ok(!/^\d+$/.test(String(t)), `unexpected numeric type: ${t}`);
+    }
+
+    // Bare name resolves owning DLL automatically
+    const bare = resolveAbiSignature('SendMessageA');
+    assert.ok(bare);
+    assert.equal(bare.dll, 'user32.dll');
+    assert.equal(bare.args.length, 4);
+
+    // Mis-qualified DLL still finds the true owner in win32-abi
+    const mis = resolveAbiSignature('kernel32!SendMessageA');
+    assert.ok(mis);
+    assert.equal(mis.dll, 'user32.dll');
+    assert.equal(mis.args.length, 4);
+
+    const cf = resolveAbiSignature('kernel32.dll!CreateFileA');
+    assert.ok(cf);
+    assert.equal(cf.args.length, 7);
+
+    const ws = resolveAbiSignature('ws2_32.dll!send');
+    assert.ok(ws);
+    assert.equal(ws.dll, 'ws2_32.dll');
+    assert.equal(ws.args.length, 4);
+
+    assert.equal(resolveAbiSignature('0x7ff700001000'), undefined);
+  });
+
+  it('auto-detects native detour vs JS callback from handler', () => {
+    assert.equal(isNativeDetourSpec('0xba1f650070'), true);
+    assert.equal(isNativeDetourSpec('kernel32.dll!GetCurrentThreadId'), true);
+    assert.equal(isNativeDetourSpec('SendMessageA'), true);
+    assert.equal(
+      isNativeDetourSpec('return await callOriginal(...args);'),
+      false,
+    );
+    assert.equal(isNativeDetourSpec('if (args[0] === 1n) return 0n;'), false);
+    assert.equal(isNativeDetourSpec(''), false);
   });
 
   it('lists desktop windows', async () => {

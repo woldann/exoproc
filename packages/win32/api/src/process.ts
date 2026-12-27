@@ -1,4 +1,3 @@
-import { log } from './logger.js';
 import {
   NativePointer,
   RemoteMemoryAccessor,
@@ -26,19 +25,6 @@ import {
 
 import { ToolhelpSnapshot } from './snapshot.js';
 
-function getProcessLog() {
-  return log.add('Process');
-}
-
-const processLog = {
-  info: (m: string, d?: unknown) => getProcessLog().info(m, d),
-  warn: (m: string, d?: unknown) => getProcessLog().warn(m, d),
-  debug: (m: string, d?: unknown) => getProcessLog().debug(m, d),
-  error: (m: string, d?: unknown) => getProcessLog().error(m, d),
-  fatal: (m: string, d?: unknown) => getProcessLog().fatal(m, d),
-  trace: (m: string, d?: unknown) => getProcessLog().trace(m, d),
-};
-
 export class Process extends Handle {
   public readonly pid: number;
   public readonly memory: ISyncMemoryAccessor;
@@ -52,10 +38,8 @@ export class Process extends Handle {
   }
 
   static open(pid: number, access: number = ProcessAccess.ALL_ACCESS): Process {
-    processLog.debug(`Opening process ${pid} with access ${access}`);
     const handle = Kernel32Impl.OpenProcess(access, 0, pid);
     if (!handle) {
-      processLog.warn(`Failed to open process ${pid}`);
       throw new ProcessOpenError(pid);
     }
     return new Process(handle, pid);
@@ -74,9 +58,6 @@ export class Process extends Handle {
     attributes: SecurityAttributes | null = null,
   ): Thread {
     if (!this.isValid()) throw new ProcessClosedError();
-    processLog.debug(
-      `Creating remote thread at ${startAddress.toString()} in ${this}`,
-    );
     const handle = Kernel32Impl.CreateRemoteThread(
       this.rawHandle,
       attributes,
@@ -110,7 +91,6 @@ export class Process extends Handle {
     const wow64Buf = Buffer.alloc(4);
     const success = Kernel32Impl.IsWow64Process(this.rawHandle, wow64Buf);
     if (!success) {
-      processLog.warn(`IsWow64Process failed for process ${this.pid}`);
       return true;
     }
     return wow64Buf.readUInt32LE(0) === 0;

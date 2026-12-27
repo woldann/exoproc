@@ -8,12 +8,14 @@
   "include": ["src/**/*"],
   "references": [
     { "path": "../plugin-sdk" },
+    { "path": "../win32/abi" },
     { "path": "../win32/api" },
     { "path": "../xffi" },
     { "path": "../nthread" },
     { "path": "../minhook" },
     { "path": "../capstone/core" },
     { "path": "../accessors" },
+    { "path": "../hooks" },
     { "path": "../ipc" },
     { "path": "../asm" },
     { "path": "../utils" }

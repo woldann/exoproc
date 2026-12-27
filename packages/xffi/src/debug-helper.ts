@@ -1,8 +1,8 @@
 import { resolveAddress } from './ffi.js';
 import { functionRegistry } from './cfunction.js';
-import { log } from './logger.js';
-
-const debugLog = log.add('DebugAccessor');
+const debugLog = {
+  debug: (msg: string) => console.debug(`[DebugAccessor] ${msg}`),
+};
 
 export function formatAddr(address: any): string {
   try {

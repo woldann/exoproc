@@ -24,6 +24,7 @@ export default {
       [
         'xffi',
         'accessors',
+        'hooks',
         'winapi',
         'win32-abi',
         'capstone',
@@ -35,6 +36,7 @@ export default {
         'utils',
         'simulate',
         'asm',
+        'thunks',
         'ipc',
         'plugin-sdk',
         'runner',

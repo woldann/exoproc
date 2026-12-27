@@ -1,0 +1,54 @@
+{
+  "name": "bun-thunks",
+  "publishConfig": {
+    "access": "public"
+  },
+  "version": "0.1.0",
+  "description": "Deduplicated x64 thunk registry, gadget/prebound reuse, Win64 ABI linking, and composable call/capture/relay thunks for Exoproc.",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./machine-code": {
+      "types": "./dist/machine-code.d.ts",
+      "import": "./dist/machine-code.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "type": "module",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "exoproc",
+    "thunks",
+    "machinecode",
+    "gadgets",
+    "windows",
+    "x64",
+    "win64",
+    "calling-convention"
+  ],
+  "author": "Serkan",
+  "homepage": "https://github.com/woldann/exoproc#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/woldann/exoproc.git",
+    "directory": "packages/thunks"
+  },
+  "bugs": {
+    "url": "https://github.com/woldann/exoproc/issues"
+  },
+  "dependencies": {
+    "bun-xffi": "^0.8.0",
+    "exoproc-asm": "^0.7.1",
+    "exoproc-utils": "^0.8.0"
+  }
+}

@@ -5,9 +5,10 @@ import {
   resolveAddress,
   win32Symbols,
 } from 'bun-xffi';
+import { resolveWin32Abi } from 'win32-abi';
 import { getActiveSession, resolveAccessor } from './session.js';
 
-function resolveTargetAddress(options: {
+export function resolveTargetAddress(options: {
   address?: string | number | bigint;
   moduleName?: string;
   functionName?: string;
@@ -26,9 +27,7 @@ function resolveTargetAddress(options: {
 
   const raw = options.address ?? options.functionName;
   if (raw === undefined || raw === null) {
-    throw new Error(
-      'Missing target function address or symbol name for nthread_call.',
-    );
+    throw new Error('Missing target function address or symbol name for call.');
   }
   if (typeof raw === 'bigint') return raw;
   if (typeof raw === 'number') return BigInt(raw);
@@ -48,6 +47,21 @@ function resolveTargetAddress(options: {
         if (pProc && Number(pProc) !== 0) {
           return BigInt(resolveAddress(pProc));
         }
+      }
+    }
+  }
+
+  // Use win32-abi manifest to locate the true owning DLL (handles bare names
+  // like "SendMessageA" and mis-qualified names like "kernel32!SendMessageA").
+  const abi = resolveWin32Abi(str);
+  if (abi) {
+    const hMod =
+      Kernel32Impl.GetModuleHandleA(abi.dll) ||
+      Kernel32Impl.LoadLibraryA(abi.dll);
+    if (hMod && Number(hMod) !== 0) {
+      const pProc = Kernel32Impl.GetProcAddress(hMod, abi.name);
+      if (pProc && Number(pProc) !== 0) {
+        return BigInt(resolveAddress(pProc));
       }
     }
   }

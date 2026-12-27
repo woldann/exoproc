@@ -1,21 +1,22 @@
 import * as Native from 'bun-winapi';
 import {
+  addRspRetThunk,
+  pivotJmpRegThunk,
+  pivotPushRetThunk,
+  registerModulePrebound,
+  retThunk,
+  spinThunk,
+  type ThunkDef,
+} from 'bun-thunks';
+import { globalAddressAccess } from 'exoproc-utils';
+import {
   registerStub,
   type Stub,
   type StubDescriptor,
   type StubScanRegion,
 } from 'bun-xffi';
-import { log } from './logger.js';
 
-const globalsLog = log.add('Globals');
-
-// ---------------------------------------------------------------------------
-// GeneralPurposeRegs
-// ---------------------------------------------------------------------------
-
-/**
- * Supported 64-bit general purpose registers for x64 redirection.
- */
+/** Supported 64-bit general purpose registers for x64 redirection. */
 export type GeneralPurposeRegs = Extract<
   keyof Native.ThreadContext,
   | 'Rax'
@@ -36,11 +37,7 @@ export type GeneralPurposeRegs = Extract<
   | 'R15'
 >;
 
-/**
- * Register priority sequence for redirection.
- * Prefers non-volatile registers (callee-saved) that are less likely to hold
- * critical live data at a random suspension point.
- */
+/** Register priority sequence (callee-saved first). */
 export const leastClobberedRegs: GeneralPurposeRegs[] = [
   'Rbx',
   'Rbp',
@@ -48,270 +45,177 @@ export const leastClobberedRegs: GeneralPurposeRegs[] = [
   'Rsi',
 ];
 
-// ---------------------------------------------------------------------------
-// ThreadStubs
-// ---------------------------------------------------------------------------
+const PIVOT_REGS: Exclude<GeneralPurposeRegs, 'Rsp'>[] = [
+  'Rax',
+  'Rcx',
+  'Rdx',
+  'Rbx',
+  'Rbp',
+  'Rsi',
+  'Rdi',
+  'R8',
+  'R9',
+  'R10',
+  'R11',
+  'R12',
+  'R13',
+  'R14',
+  'R15',
+];
 
-/**
- * A collection of addresses and register keys used for thread redirection.
- */
+/** A collection of addresses and register keys used for thread redirection. */
 export interface ThreadStubs {
-  /** 'jmp .' (EB FE) — parks the thread in an infinite loop */
   spinStub: Stub;
-  /** 'push reg; ret' — stack pivot to redirect RIP via a register */
   pushRetStub: Stub;
-  /** 'jmp reg' — direct register jump */
   jumpStub: Stub;
-  /** 'ret' (C3) — single-instruction return */
   retStub: Stub;
-  /** 'add rsp, 0x28; ret' — shadow-space bypass + return */
   addRsp28RetStub: Stub;
-  /** Register used by the pushRet pivot (e.g. 'Rbx') */
   pushRetRegKey: GeneralPurposeRegs;
-  /** Register used by the jump pivot (e.g. 'Rax') */
   jumpRegKey: GeneralPurposeRegs;
 }
 
-// ---------------------------------------------------------------------------
-// Module regions helper (lazy — resolved once on first use)
-// ---------------------------------------------------------------------------
+interface SystemModuleRange {
+  readonly name: string;
+  readonly base: bigint;
+  readonly end: bigint;
+}
 
 let _regions: StubScanRegion[] | undefined;
+let _systemModules: SystemModuleRange[] | undefined;
+let _stubsRegistered = false;
 
-function getSystemRegions(): StubScanRegion[] {
-  if (_regions) return _regions;
+function getSystemModules(): SystemModuleRange[] {
+  if (_systemModules) return _systemModules;
   try {
-    if (typeof process !== 'undefined' && process.platform !== 'win32') {
-      return [];
-    }
-    _regions = [
-      Native.Module.ntdll,
-      Native.Module.kernel32,
-      Native.Module.kernelbase,
-    ].map((mod) => ({
+    const entries: Array<[string, Native.Module]> = [
+      ['ntdll.dll', Native.Module.ntdll],
+      ['kernel32.dll', Native.Module.kernel32],
+      ['kernelbase.dll', Native.Module.kernelbase],
+    ];
+    _systemModules = entries.map(([name, mod]) => {
+      const base = BigInt(mod.base.address);
+      return { name, base, end: base + BigInt(mod.size) };
+    });
+    _regions = entries.map(([, mod]) => ({
       base: mod.base.address as bigint | number,
       size: mod.size,
     }));
-    globalsLog.debug(
-      `[Globals] Resolved ${_regions.length} system module regions`,
-    );
-    return _regions;
+    return _systemModules;
   } catch {
     return [];
   }
 }
 
-// ---------------------------------------------------------------------------
-// Stub registrations
-// Plain 'C3', 'EB FE', etc. — no regKey at this layer.
-// Per-register push/jmp stubs are tracked in separate Maps below.
-// ---------------------------------------------------------------------------
+function resolveSystemModule(address: bigint): string | undefined {
+  for (const mod of getSystemModules()) {
+    if (address >= mod.base && address < mod.end) return mod.name;
+  }
+  return undefined;
+}
+
+function registerStubAddress(key: string, stub: Stub, pid?: number): void {
+  const addr = BigInt(stub.address);
+  const modName = resolveSystemModule(addr);
+  if (modName) {
+    registerModulePrebound(key, addr, modName);
+  } else if (pid !== undefined) {
+    globalAddressAccess.grant(key, addr, pid);
+  }
+}
+
+/** Marks core system DLLs as loaded in `pid` for module-scoped thunk reuse. */
+export function registerSystemModulesForProcess(pid: number): void {
+  for (const mod of getSystemModules()) {
+    globalAddressAccess.addProcessModule(pid, mod.name);
+  }
+}
+
+/** Registers a concrete `ThreadStubs` set under canonical `bun-thunks` keys. */
+export function registerThreadStubs(pid: number, stubs: ThreadStubs): void {
+  registerSystemModulesForProcess(pid);
+  registerStubAddress('transfer:spin', stubs.spinStub, pid);
+  registerStubAddress('ret:plain', stubs.retStub, pid);
+  registerStubAddress('ret:add_rsp:0x28', stubs.addRsp28RetStub, pid);
+  registerStubAddress(
+    `pivot:push_ret:${stubs.pushRetRegKey.toLowerCase()}`,
+    stubs.pushRetStub,
+    pid,
+  );
+  registerStubAddress(
+    `pivot:jmp_reg:${stubs.jumpRegKey.toLowerCase()}`,
+    stubs.jumpStub,
+    pid,
+  );
+}
 
 const LIMIT = 50;
+const _descriptors = new Map<string, StubDescriptor>();
 
-const _sleepDescriptor: StubDescriptor = registerStub('EB FE', {
-  limit: LIMIT,
-  regions: getSystemRegions(),
-});
-const _retDescriptor: StubDescriptor = registerStub('C3', {
-  limit: LIMIT,
-  regions: getSystemRegions(),
-});
-const _addRsp28RetDescriptor: StubDescriptor = registerStub('48 83 C4 28 C3', {
-  limit: LIMIT,
-  regions: getSystemRegions(),
-});
+function toSignature(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) =>
+    b.toString(16).toUpperCase().padStart(2, '0'),
+  ).join(' ');
+}
 
-/** push reg; ret → mapped by register key */
-const _pushRetDescriptors = new Map<GeneralPurposeRegs, StubDescriptor>([
-  ['Rax', registerStub('50 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rcx', registerStub('51 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rdx', registerStub('52 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rbx', registerStub('53 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rbp', registerStub('55 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rsi', registerStub('56 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rdi', registerStub('57 C3', { limit: LIMIT, regions: getSystemRegions() })],
-  [
-    'R8',
-    registerStub('41 50 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R9',
-    registerStub('41 51 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R10',
-    registerStub('41 52 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R11',
-    registerStub('41 53 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R12',
-    registerStub('41 54 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R13',
-    registerStub('41 55 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R14',
-    registerStub('41 56 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R15',
-    registerStub('41 57 C3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-]);
+function registerThunkDescriptor(thunk: ThunkDef): void {
+  if (!_regions) getSystemModules();
+  _descriptors.set(
+    thunk.key,
+    registerStub(toSignature(thunk.bytes!), {
+      limit: LIMIT,
+      regions: _regions ?? [],
+    }),
+  );
+}
 
-/** jmp reg → mapped by register key */
-const _jumpDescriptors = new Map<GeneralPurposeRegs, StubDescriptor>([
-  ['Rax', registerStub('FF E0', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rcx', registerStub('FF E1', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rdx', registerStub('FF E2', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rbx', registerStub('FF E3', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rbp', registerStub('FF E5', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rsi', registerStub('FF E6', { limit: LIMIT, regions: getSystemRegions() })],
-  ['Rdi', registerStub('FF E7', { limit: LIMIT, regions: getSystemRegions() })],
-  [
-    'R8',
-    registerStub('41 FF E0', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R9',
-    registerStub('41 FF E1', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R10',
-    registerStub('41 FF E2', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R11',
-    registerStub('41 FF E3', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R12',
-    registerStub('41 FF E4', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R13',
-    registerStub('41 FF E5', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R14',
-    registerStub('41 FF E6', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-  [
-    'R15',
-    registerStub('41 FF E7', { limit: LIMIT, regions: getSystemRegions() }),
-  ],
-]);
+registerThunkDescriptor(spinThunk());
+registerThunkDescriptor(retThunk());
+registerThunkDescriptor(addRspRetThunk(0x28));
+for (const reg of PIVOT_REGS) {
+  const x64Reg = reg.toLowerCase() as Parameters<typeof pivotPushRetThunk>[0];
+  registerThunkDescriptor(pivotPushRetThunk(x64Reg));
+  registerThunkDescriptor(pivotJmpRegThunk(x64Reg));
+}
 
-// ---------------------------------------------------------------------------
-// Readiness
-// ---------------------------------------------------------------------------
+function safeGet(key: string): Stub | undefined {
+  try {
+    return _descriptors.get(key)?.getStub();
+  } catch {
+    return undefined;
+  }
+}
 
-/**
- * Resolves once every registered stub descriptor's background scan has
- * completed -- every `getRandomXStub()` below is safe to call synchronously
- * after this resolves. Each `getRandomXStub()` swallows `StubNotReadyError`
- * (and `NoStubFoundError`) via its own try/catch and just returns
- * `undefined`, indistinguishable from "genuinely not found" -- so a caller
- * that races ahead of the scan (e.g. a short script that reaches
- * `NThread.onInit()` moments after process start, before these
- * process-wide, eagerly-started background scans have had time to finish)
- * gets a misleading `NoSleepAddressError`/etc. instead of the real
- * "still scanning" cause. Awaiting this first removes that race entirely.
- */
+function pickPivotStub(
+  prefix: 'pivot:push_ret' | 'pivot:jmp_reg',
+  regKey?: GeneralPurposeRegs,
+): { stub: Stub; regKey: GeneralPurposeRegs } | undefined {
+  for (const reg of regKey ? [regKey] : leastClobberedRegs) {
+    const stub = safeGet(`${prefix}:${reg.toLowerCase()}`);
+    if (stub) return { stub, regKey: reg };
+  }
+  return undefined;
+}
+
+/** Resolves once all stub scans complete and records them in `globalAddressAccess`. */
 export function whenStubsReady(): Promise<void> {
-  return Promise.all([
-    _sleepDescriptor.whenReady(),
-    _retDescriptor.whenReady(),
-    _addRsp28RetDescriptor.whenReady(),
-    ...Array.from(_pushRetDescriptors.values(), (d) => d.whenReady()),
-    ...Array.from(_jumpDescriptors.values(), (d) => d.whenReady()),
-  ]).then(() => undefined);
-}
-
-// ---------------------------------------------------------------------------
-// Public accessors — synchronous return, no wait
-// ---------------------------------------------------------------------------
-
-/** Returns a random sleep stub (EB FE) synchronously if available. */
-export function getRandomSpinStub(): Stub | undefined {
-  try {
-    return _sleepDescriptor.getStub();
-  } catch {
-    return undefined;
-  }
-}
-
-/** Returns a random ret stub (C3) synchronously if available. */
-export function getRandomRetStub(): Stub | undefined {
-  try {
-    return _retDescriptor.getStub();
-  } catch {
-    return undefined;
-  }
-}
-
-/** Returns a random 'add rsp, 0x28; ret' stub synchronously if available. */
-export function getRandomAddRsp28RetStub(): Stub | undefined {
-  try {
-    return _addRsp28RetDescriptor.getStub();
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Returns a random push-reg; ret stub synchronously if available.
- *
- * @param regKey  When provided, returns a stub for that specific register.
- *                When omitted, walks `leastClobberedRegs` in order and returns
- *                the first available class.
- */
-export function getRandomPushretStub(
-  regKey?: GeneralPurposeRegs,
-): { stub: Stub; regKey: GeneralPurposeRegs } | undefined {
-  const regsToTry: GeneralPurposeRegs[] = regKey
-    ? [regKey]
-    : leastClobberedRegs;
-
-  for (const reg of regsToTry) {
-    const desc = _pushRetDescriptors.get(reg);
-    if (!desc) continue;
-    try {
-      return { stub: desc.getStub(), regKey: reg };
-    } catch {
-      // not found for this reg — try next
+  return Promise.all(
+    Array.from(_descriptors.values(), (d) => d.whenReady()),
+  ).then(() => {
+    if (_stubsRegistered) return;
+    _stubsRegistered = true;
+    for (const [key] of _descriptors) {
+      const stub = safeGet(key);
+      if (stub) registerStubAddress(key, stub);
     }
-  }
-  return undefined;
+  });
 }
 
-/**
- * Returns a random jmp-reg stub synchronously if available.
- *
- * @param regKey  When provided, returns a stub for that specific register.
- *                When omitted, walks `leastClobberedRegs` in order.
- */
-export function getRandomJumpStub(
-  regKey?: GeneralPurposeRegs,
-): { stub: Stub; regKey: GeneralPurposeRegs } | undefined {
-  const regsToTry: GeneralPurposeRegs[] = regKey
-    ? [regKey]
-    : leastClobberedRegs;
-
-  for (const reg of regsToTry) {
-    const desc = _jumpDescriptors.get(reg);
-    if (!desc) continue;
-    try {
-      return { stub: desc.getStub(), regKey: reg };
-    } catch {
-      // not found for this reg — try next
-    }
-  }
-  return undefined;
-}
+export const getRandomSpinStub = (): Stub | undefined =>
+  safeGet('transfer:spin');
+export const getRandomRetStub = (): Stub | undefined => safeGet('ret:plain');
+export const getRandomAddRsp28RetStub = (): Stub | undefined =>
+  safeGet('ret:add_rsp:0x28');
+export const getRandomPushretStub = (regKey?: GeneralPurposeRegs) =>
+  pickPivotStub('pivot:push_ret', regKey);
+export const getRandomJumpStub = (regKey?: GeneralPurposeRegs) =>
+  pickPivotStub('pivot:jmp_reg', regKey);

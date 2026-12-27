@@ -10,6 +10,7 @@
   "references": [
     { "path": "../utils" },
     { "path": "../win32/api" },
-    { "path": "../xffi" }
+    { "path": "../xffi" },
+    { "path": "../thunks" }
   ]
 }

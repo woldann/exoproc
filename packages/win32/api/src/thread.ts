@@ -1,4 +1,3 @@
-import { log } from './logger.js';
 import { NativePointer, resolveAddress } from 'bun-xffi';
 import {
   Kernel32Impl,
@@ -25,19 +24,6 @@ import {
 import { ToolhelpSnapshot, ThreadEntry } from './snapshot.js';
 import { ToolhelpSnapshotFlag } from 'bun-xffi';
 import { ptr } from 'bun:ffi';
-
-function getThreadLog() {
-  return log.add('Thread');
-}
-
-const threadLog = {
-  info: (m: string, d?: unknown) => getThreadLog().info(m, d),
-  warn: (m: string, d?: unknown) => getThreadLog().warn(m, d),
-  debug: (m: string, d?: unknown) => getThreadLog().debug(m, d),
-  error: (m: string, d?: unknown) => getThreadLog().error(m, d),
-  fatal: (m: string, d?: unknown) => getThreadLog().fatal(m, d),
-  trace: (m: string, d?: unknown) => getThreadLog().trace(m, d),
-};
 
 /**
  * High-performance binding for THREAD_CONTEXT structure.
@@ -297,10 +283,8 @@ export class Thread extends Handle {
    * @param access Access rights (default: ALL_ACCESS)
    */
   static open(tid: number, access: number = ThreadAccess.ALL_ACCESS): Thread {
-    threadLog.debug(`Opening thread ${tid} with access ${access}`);
     const handle = Kernel32Impl.OpenThread(access, 0, tid);
     if (!handle) {
-      threadLog.warn(`Failed to open thread ${tid}`);
       throw new ThreadOpenError(tid);
     }
     return new Thread(handle, tid);
@@ -313,9 +297,6 @@ export class Thread extends Handle {
     flags: ThreadCreationFlags | number = ThreadCreationFlags.IMMEDIATE,
     attributes: SecurityAttributes | null = null,
   ): Thread {
-    threadLog.debug(
-      `Creating thread at ${startAddress.toString()} with param ${(parameter || 0).toString()}`,
-    );
     const tidBuf = Buffer.alloc(4);
     const handle = Kernel32Impl.CreateThread(
       attributes,
@@ -389,12 +370,8 @@ export class Thread extends Handle {
   suspend(): number {
     if (!this.isValid()) throw new ThreadClosedError();
     if (this.tid === Thread.currentId()) {
-      threadLog.warn(
-        'Attempted to suspend current thread - operation cancelled to prevent deadlock.',
-      );
       return 0;
     }
-    threadLog.debug(`Suspending ${this}`);
     const count = Kernel32Impl.SuspendThread(this.rawHandle);
     if (count === 0xffffffff) {
       throw new SuspendThreadError();
@@ -403,7 +380,6 @@ export class Thread extends Handle {
   }
   resume(): number {
     if (!this.isValid()) throw new ThreadClosedError();
-    threadLog.debug(`Resuming ${this}`);
     const count = Kernel32Impl.ResumeThread(this.rawHandle);
     if (count === 0xffffffff) {
       throw new ResumeThreadError();
@@ -430,7 +406,6 @@ export class Thread extends Handle {
    */
   terminate(exitCode: number = 0): void {
     if (!this.isValid()) throw new ThreadClosedError();
-    threadLog.debug(`Terminating ${this} with exit code ${exitCode}`);
     const success = Kernel32Impl.TerminateThread(this.rawHandle, exitCode);
     if (!success) {
       throw new TerminateThreadError();

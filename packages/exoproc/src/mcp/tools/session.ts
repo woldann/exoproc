@@ -9,7 +9,6 @@ export interface OpenAccessorOptions {
   pid: number;
   sharedMemory?: boolean;
   savePath?: string;
-  njava?: boolean | 'auto' | 'stealth';
 }
 
 export interface OpenAccessorResult {
@@ -30,7 +29,6 @@ export interface ActiveSessionEntry {
   threadId?: number;
   accessor: HostAccessor;
   openedAt: number;
-  savedArgs: any[];
 }
 
 export type SessionCloseHook = (
@@ -39,7 +37,6 @@ export type SessionCloseHook = (
 ) => Promise<void> | void;
 
 let activeSession: ActiveSessionEntry | null = null;
-let globalSavedArgs: any[] = [];
 const closeHooks: SessionCloseHook[] = [];
 
 /** Registers a cleanup hook invoked before an accessor session closes. */
@@ -47,26 +44,30 @@ export function onSessionClose(hook: SessionCloseHook): void {
   closeHooks.push(hook);
 }
 
-export function setActiveSession(session: ActiveSessionEntry | null): void {
-  activeSession = session;
-}
-
-export function getSessionSavedArgs(): any[] {
-  const current = getActiveSession();
-  if (current) {
-    if (!current.savedArgs) current.savedArgs = [];
-    return current.savedArgs;
-  }
-  return globalSavedArgs;
-}
-
-export function setSessionSavedArgs(args: any[]): void {
-  const current = getActiveSession();
-  if (current) {
-    current.savedArgs = Array.isArray(args) ? args : [args];
-  } else {
-    globalSavedArgs = Array.isArray(args) ? args : [args];
-  }
+/** Races a promise against a timer without leaving dangling rejections. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Timed out after ${ms}ms`));
+    }, ms);
+    p.then(
+      (value) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        reject(err);
+      },
+    );
+  });
 }
 
 export const cachedWindowTitles = new Map<number, string>();
@@ -84,11 +85,11 @@ export function hasActiveSession(pid?: number): boolean {
   return pid !== undefined ? current.pid === pid : true;
 }
 
-export function getSessionFileForPid(pid: number): string {
+function getSessionFileForPid(pid: number): string {
   return join(tmpdir(), `exoproc-session-${pid}.json`);
 }
 
-export function pulseWakeTargetWindows(pid: number): () => void {
+function pulseWakeTargetWindows(pid: number): () => void {
   const wakeTimer = setInterval(() => {
     try {
       for (const win of Window.getWindows()) {
@@ -139,7 +140,6 @@ export async function openAccessor(
   try {
     const accessor = await createAccessor(options.pid, {
       sharedMemory: options.sharedMemory ?? false,
-      njava: options.njava ?? false,
     });
     sessionData = accessor.toJSON();
     writeFileSync(sessionFile, JSON.stringify(sessionData, null, 2), 'utf8');
@@ -160,7 +160,6 @@ export async function openAccessor(
     threadId: nthreadLayer?.state?.threadId,
     accessor: restored,
     openedAt: Date.now(),
-    savedArgs: [],
   };
 
   return {
@@ -177,7 +176,7 @@ export async function openAccessor(
 
 /**
  * Resolves the currently active HostAccessor.
- * Requires open_accessor (or mc_attach) to have been called first.
+ * Requires open_accessor to have been called first.
  */
 export async function resolveAccessor(
   sessionInput?: string | number,
@@ -185,7 +184,7 @@ export async function resolveAccessor(
   const current = getActiveSession();
   if (!current) {
     throw new Error(
-      'No active accessor session is currently open. Call open_accessor({ pid: <PID> }) or mc_attach({}) first.',
+      'No active accessor session is currently open. Call open_accessor({ pid: <PID> }) first.',
     );
   }
 
@@ -215,12 +214,13 @@ export async function resolveAccessor(
 }
 
 /**
- * Closes the active accessor session, cleans up hooks & Minecraft controllers,
+ * Closes the active accessor session, cleans up hooks,
  * restores target thread execution, and removes session files.
  */
 export async function closeAccessor(options?: {
   session?: string | number;
-}): Promise<{ success: boolean; message: string }> {
+  keepHooks?: boolean;
+}): Promise<{ success: boolean; message: string; keptHooks?: boolean }> {
   const current = getActiveSession();
   if (!current) {
     return {
@@ -253,12 +253,15 @@ export async function closeAccessor(options?: {
 
   const s = current;
 
-  // Run registered cleanup hooks (MinHook restoration, Minecraft controller stop, etc.)
-  for (const hook of closeHooks) {
-    try {
-      await hook(s.pid, s.accessor);
-    } catch (err) {
-      console.error('[closeAccessor] cleanup hook error:', err);
+  // Run registered cleanup hooks unless caller explicitly asked to keep hooks live
+  // (e.g. detach UI thread so physical keyboard/mouse hits installed native or JS hooks).
+  if (!options?.keepHooks) {
+    for (const hook of closeHooks) {
+      try {
+        await withTimeout(Promise.resolve(hook(s.pid, s.accessor)), 5000);
+      } catch (err) {
+        console.error('[closeAccessor] cleanup hook error:', err);
+      }
     }
   }
 
@@ -266,7 +269,7 @@ export async function closeAccessor(options?: {
 
   try {
     if (typeof (s.accessor as any).deinit === 'function') {
-      await (s.accessor as any).deinit();
+      await withTimeout((s.accessor as any).deinit(), 5000);
     }
   } catch (err) {
     console.error('[closeAccessor] s.accessor.deinit error:', err);
@@ -280,6 +283,9 @@ export async function closeAccessor(options?: {
 
   return {
     success: true,
-    message: `Session "${s.sessionId}" (PID: ${s.pid}) closed and thread execution restored successfully.`,
+    keptHooks: Boolean(options?.keepHooks),
+    message: options?.keepHooks
+      ? `Session "${s.sessionId}" (PID: ${s.pid}) detached and thread execution restored (hooks kept active).`
+      : `Session "${s.sessionId}" (PID: ${s.pid}) closed and thread execution restored successfully.`,
   };
 }

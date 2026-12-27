@@ -2,9 +2,10 @@ export * from './types.js';
 export * from './pointer.js';
 export * from './win/defines.js';
 export * from './iaccessor.js';
-export * from './accessor.js';
+export * from './accessor/index.js';
+export * from './worker-local-accessor.js';
 export * from './near-alloc.js';
-export * from './middleware-accessor.js';
+export * from './middleware/index.js';
 export * from './callable-accessor.js';
 export * from './win/utils.js';
 export * from './waiter.js';
@@ -25,7 +26,7 @@ import {
   Struct,
   SyncStruct,
   toCStructDefinition,
-} from './struct.js';
+} from './struct/index.js';
 import {
   ffi,
   resolveAddress,

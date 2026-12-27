@@ -22,7 +22,7 @@
     "test": "bun test ../../tests/asm/assembler.test.ts"
   },
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "license": "MIT",
   "keywords": [

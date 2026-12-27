@@ -1,7 +1,46 @@
-import { cmachinecode, type CMachineCode } from '../cmachinecode.js';
+import {
+  cmachinecode,
+  type CMachineCode,
+  type MachineCodeOptions,
+} from '../cmachinecode.js';
 import { type AddressLike } from '../pointer.js';
 
-export const memmem = cmachinecode({
+function lazyMachineCode<T>(options: MachineCodeOptions): T {
+  let compiled: CMachineCode | undefined;
+  const ensure = (): CMachineCode => {
+    if (!compiled) compiled = cmachinecode(options);
+    return compiled;
+  };
+  return new Proxy(function () {} as unknown as object, {
+    apply(_target, thisArg, argArray) {
+      return Reflect.apply(ensure() as unknown as Function, thisArg, argArray);
+    },
+    get(_target, prop) {
+      const real = ensure();
+      const value = Reflect.get(real, prop, real);
+      return typeof value === 'function' ? value.bind(real) : value;
+    },
+    has(_target, prop) {
+      return prop in ensure();
+    },
+    ownKeys() {
+      return Reflect.ownKeys(ensure());
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      return Object.getOwnPropertyDescriptor(ensure(), prop);
+    },
+  }) as unknown as T;
+}
+
+export const memmem = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needle: AddressLike,
+      needleLen: AddressLike,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'ptr', 'size_t'],
   source: `
@@ -21,15 +60,16 @@ export const memmem = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((
-    haystack: AddressLike,
-    haystackLen: AddressLike,
-    needle: AddressLike,
-    needleLen: AddressLike,
-  ) => bigint);
+});
 
-export const memmem1 = cmachinecode({
+export const memmem1 = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needle: number,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'u8'],
   source: `
@@ -42,10 +82,16 @@ export const memmem1 = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((haystack: AddressLike, haystackLen: AddressLike, needle: number) => bigint);
+});
 
-export const memmem2 = cmachinecode({
+export const memmem2 = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needle: number,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'u16'],
   source: `
@@ -58,10 +104,16 @@ export const memmem2 = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((haystack: AddressLike, haystackLen: AddressLike, needle: number) => bigint);
+});
 
-export const memmem4 = cmachinecode({
+export const memmem4 = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needle: number,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'u32'],
   source: `
@@ -74,10 +126,16 @@ export const memmem4 = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((haystack: AddressLike, haystackLen: AddressLike, needle: number) => bigint);
+});
 
-export const memmem8 = cmachinecode({
+export const memmem8 = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needle: AddressLike,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'u64'],
   source: `
@@ -90,14 +148,17 @@ export const memmem8 = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((
-    haystack: AddressLike,
-    haystackLen: AddressLike,
-    needle: AddressLike,
-  ) => bigint);
+});
 
-export const memmemWithoutBuffer = cmachinecode({
+export const memmemWithoutBuffer = lazyMachineCode<
+  CMachineCode &
+    ((
+      haystack: AddressLike,
+      haystackLen: AddressLike,
+      needleVal: bigint,
+      byteCount: bigint | number,
+    ) => bigint)
+>({
   returns: 'ptr',
   args: ['ptr', 'size_t', 'u64', 'size_t'],
   source: `
@@ -117,13 +178,7 @@ export const memmemWithoutBuffer = cmachinecode({
     }
     return 0;
   `,
-}) as CMachineCode &
-  ((
-    haystack: AddressLike,
-    haystackLen: AddressLike,
-    needleVal: bigint,
-    byteCount: bigint | number,
-  ) => bigint);
+});
 
 /**
  * Smart memmem dispatcher.
@@ -185,7 +240,9 @@ export function smartMemmem(
   return memmem(haystack, haystackLen, needle as AddressLike, needleLen);
 }
 
-export const remoteCallDispatcher = cmachinecode({
+export const remoteCallDispatcher = lazyMachineCode<
+  CMachineCode & ((paramsAddr: AddressLike) => void)
+>({
   returns: 'void',
   args: ['ptr'],
   source: `
@@ -200,4 +257,4 @@ export const remoteCallDispatcher = cmachinecode({
         p->args[0], p->args[1], p->args[2], p->args[3]
     );
   `,
-}) as CMachineCode & ((paramsAddr: AddressLike) => void);
+});

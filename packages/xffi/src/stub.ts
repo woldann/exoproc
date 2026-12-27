@@ -1,4 +1,4 @@
-import { concreteLocalMemoryAccessor } from './accessor.js';
+import { concreteLocalMemoryAccessor } from './accessor/index.js';
 import { type DynamicCFunction } from './cfunction.js';
 import { createMachineCode } from './cmachinecode.js';
 import { Pattern } from './win/scanner.js';
@@ -256,12 +256,6 @@ export function registerStub(
   // Eager background scan
   (async () => {
     try {
-      if (typeof process !== 'undefined' && process.platform !== 'win32') {
-        _ready = true;
-        _readyResolve();
-        return;
-      }
-
       const regions = options?.regions;
 
       if (regions && regions.length > 0) {

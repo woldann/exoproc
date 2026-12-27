@@ -90,7 +90,10 @@ export async function runOn<T>(
   }
 
   if (options.timeoutMs && options.timeoutMs > 0) {
-    let timer: any;
+    const taskPromise = getStorage().run(ctx, async () => fn(scope));
+    // Prevent an unhandledRejection crash if the task settles/fails after timeout wins.
+    taskPromise.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () =>
@@ -99,12 +102,9 @@ export async function runOn<T>(
       );
     });
     try {
-      return await Promise.race([
-        getStorage().run(ctx, async () => fn(scope)),
-        timeoutPromise,
-      ]);
+      return await Promise.race([taskPromise, timeoutPromise]);
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (isSync) currentSyncContext = prevSync;
     }
   }
@@ -148,7 +148,7 @@ export function runOnSync<T>(
 /**
  * Executes a code snippet or function within the ambient accessor context.
  * All Win32 API functions, libraries, memory, accessor references, and optional
- * Java/print helpers are directly in scope as bare local variables.
+ * print helpers are directly in scope as bare local variables.
  */
 export async function execute<T = unknown>(
   accessor: IMemoryAccessor,
@@ -209,6 +209,25 @@ export async function execute<T = unknown>(
   const fn = new AsyncFunction(...argNames, cleanCode);
 
   return runOn(accessor, () => fn(...argValues), options);
+}
+
+/**
+ * Runs a callback with `accessor` bound as the active async context without
+ * rebuilding the full Win32 runner scope (ideal for hot hook callbacks whose
+ * scope was compiled once at install time).
+ */
+export function runWithAccessor<T>(
+  accessor: IMemoryAccessor,
+  fn: () => Promise<T> | T,
+  options: { sync?: boolean; preferUnicode?: boolean } = {},
+): Promise<T> | T {
+  const ctx: AccessorContext = {
+    accessor,
+    isSync: Boolean(options.sync),
+    inCall: false,
+    preferUnicode: options.preferUnicode ?? true,
+  };
+  return getStorage().run(ctx, fn);
 }
 
 /**

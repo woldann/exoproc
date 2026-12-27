@@ -35,7 +35,7 @@
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "files": [
     "dist",
@@ -76,8 +76,10 @@
     "bun-minhook": "^0.7.1",
     "bun-capstone": "^0.7.1",
     "exoproc-accessors": "^0.8.0",
+    "exoproc-hooks": "^0.1.0",
     "exoproc-ipc": "^0.8.0",
-    "exoproc-asm": "^0.7.1"
+    "exoproc-asm": "^0.7.1",
+    "win32-abi": "^0.7.1"
   },
   "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {

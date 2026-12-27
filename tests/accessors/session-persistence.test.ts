@@ -76,7 +76,7 @@ describe('HostAccessor Pipeline Blueprint and Hibernation', () => {
     expect(accessor.isSealed).toBe(true);
 
     // Verify subsequent ops throw AccessorSealedError
-    expect(accessor.alloc(64)).rejects.toThrow(/sealed\/hibernated/);
+    await expect(accessor.alloc(64)).rejects.toThrow(/sealed\/hibernated/);
     expect(() => accessor.allocSync(64)).toThrow(/sealed\/hibernated/);
 
     // Load from file via createAccessor(filePath)

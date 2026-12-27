@@ -82,7 +82,7 @@ export function resolvePipeEndpoint(
   nameOrPath?: string,
   platform: NodeJS.Platform = process.platform,
 ): { name: string; pipePath: string } {
-  const raw = nameOrPath?.trim() || process.env.EXOPROC_PIPE?.trim();
+  const raw = nameOrPath?.trim();
 
   if (!raw) {
     const name = generatePipeName();

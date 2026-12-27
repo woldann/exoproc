@@ -24,7 +24,7 @@ import {
   FileTransferReadAccessor,
   ScannerMiddleware,
   MarshallingCallableAccessor,
-} from './middleware-accessor.js';
+} from './middleware/index.js';
 
 /**
  * A {@link HostAccessor} whose base "call" mechanism is {@link NThread} (x64

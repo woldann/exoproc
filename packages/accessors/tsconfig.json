@@ -21,6 +21,12 @@
       "path": "../nshm"
     },
     {
+      "path": "../thunks"
+    },
+    {
+      "path": "../ipc"
+    },
+    {
       "path": "../utils"
     }
   ]

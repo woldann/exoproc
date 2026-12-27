@@ -170,11 +170,17 @@ async function buildAll() {
         process.argv.includes('--standalone') ||
         process.env.STANDALONE_BUNDLE === '1';
 
+      const isWorkerEntry = workerEntries.some(
+        (f) => join(srcDir, f) === entry,
+      );
       const isSelfContained =
-        isStandaloneFlag && basename(pkgPath) === 'exoproc';
+        isWorkerEntry || (isStandaloneFlag && basename(pkgPath) === 'exoproc');
 
       if (isSelfContained) {
-        // Self-contained bundle for dev testing / single-file execution
+        // Self-contained bundle for standalone workers and single-file execution.
+        if (isWorkerEntry) {
+          buildArgs.push('--tsconfig-raw={"compilerOptions":{}}');
+        }
       } else {
         buildArgs.push('--external', '*');
       }
@@ -212,37 +218,21 @@ async function buildAll() {
   }
   removeJsMaps(PACKAGES_DIR);
 
-  buildTests();
+  buildTests(packagePaths);
 
   log.info('All packages and test bundles built successfully.');
 }
 
 /**
- * Compiles all test suites into dist-tests/ for fast, pre-bundled test execution.
+ * Compiles all test suites into tests/dist/ for fast, pre-bundled test execution.
  */
-function buildTests() {
+function buildTests(packagePaths: string[]) {
   const TESTS_DIR = join(ROOT_DIR, 'tests');
-  const DIST_TESTS_DIR = join(ROOT_DIR, 'dist-tests');
+  const DIST_TESTS_DIR = join(TESTS_DIR, 'dist');
 
   if (!existsSync(TESTS_DIR)) return;
 
-  log.info('Building test suites into dist-tests/...');
-
-  function findFiles(dir: string, pattern: RegExp): string[] {
-    const results: string[] = [];
-    if (!existsSync(dir)) return results;
-    const entries = readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'dist' || entry.name === 'node_modules') continue;
-        results.push(...findFiles(fullPath, pattern));
-      } else if (pattern.test(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-    return results;
-  }
+  log.info('Building test suites into tests/dist/...');
 
   function copyFixtures(srcDir: string, destDir: string) {
     if (!existsSync(srcDir)) return;
@@ -263,6 +253,38 @@ function buildTests() {
 
   copyFixtures(TESTS_DIR, DIST_TESTS_DIR);
 
+  // Map every workspace package to its built `dist/` entry so tests never
+  // bundle both `src/` and `dist/` copies of the same module (splitting singletons).
+  const distPaths: Record<string, string[]> = {};
+  for (const pkgPath of packagePaths) {
+    const pkgJsonPath = join(pkgPath, 'package.json');
+    if (!existsSync(pkgJsonPath)) continue;
+    const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+    const pkgName = pkgJson.name as string | undefined;
+    if (!pkgName) continue;
+    const mainRel = (pkgJson.main as string | undefined) ?? './dist/index.js';
+    distPaths[pkgName] = [join(pkgPath, mainRel)];
+    const exportsField = pkgJson.exports as Record<string, unknown> | undefined;
+    if (exportsField && typeof exportsField === 'object') {
+      for (const [sub, target] of Object.entries(exportsField)) {
+        if (sub === '.' || !sub.startsWith('./')) continue;
+        const imp =
+          typeof target === 'string'
+            ? target
+            : typeof target === 'object' && target !== null
+              ? ((target as Record<string, string>).import ??
+                (target as Record<string, string>).default)
+              : undefined;
+        if (imp) {
+          distPaths[`${pkgName}${sub.slice(1)}`] = [join(pkgPath, imp)];
+        }
+      }
+    }
+  }
+  const testTsconfigRaw = JSON.stringify({
+    compilerOptions: { paths: distPaths },
+  });
+
   // Bundle setup.ts
   const setupPath = join(TESTS_DIR, 'setup.ts');
   if (existsSync(setupPath)) {
@@ -275,14 +297,17 @@ function buildTests() {
         join(DIST_TESTS_DIR, 'setup.js'),
         '--target',
         'bun',
-        '--external',
-        '@aws-sdk/client-s3',
+        `--tsconfig-raw=${testTsconfigRaw}`,
       ],
       { stdio: 'inherit' },
     );
   }
 
-  const testFiles = findFiles(TESTS_DIR, /\.test\.ts$/);
+  const testFiles = Array.from(
+    new Bun.Glob('**/*.test.ts').scanSync({ cwd: TESTS_DIR }),
+  )
+    .filter((rel) => !rel.startsWith('dist/') && !rel.includes('node_modules/'))
+    .map((rel) => join(TESTS_DIR, rel));
   for (const testFile of testFiles) {
     const relPath = testFile
       .slice(TESTS_DIR.length + 1)
@@ -298,8 +323,7 @@ function buildTests() {
         outPath,
         '--target',
         'bun',
-        '--external',
-        '@aws-sdk/client-s3',
+        `--tsconfig-raw=${testTsconfigRaw}`,
       ],
       { stdio: 'inherit' },
     );

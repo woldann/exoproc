@@ -77,9 +77,10 @@ function resolveBunCommand(
 
 export function createSetupContext(options?: {
   command?: string[];
+  home?: string;
   dev?: boolean;
 }): SetupContext {
-  const home = homedir();
+  const home = options?.home || homedir();
   const platform = process.platform;
   const env = process.env;
   const cwd = process.cwd();
@@ -174,6 +175,7 @@ export async function runSetup(
 ): Promise<SetupSummary> {
   const ctx = createSetupContext({
     command: options.command,
+    home: options.home,
     dev: options.dev,
   });
   const pluginSkills = await collectConfiguredPluginSkills(ctx.cwd);

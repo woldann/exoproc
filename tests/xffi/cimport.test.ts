@@ -1,5 +1,10 @@
 import { expect, test, describe } from 'bun:test';
-import { cimport, CType, Kernel32Impl } from '../../packages/xffi/src/index.js';
+import {
+  cimport,
+  CType,
+  Kernel32Impl,
+  MsvcrtImpl,
+} from '../../packages/xffi/src/index.js';
 
 describe('xffi > cimport & Core Exposing', () => {
   test('should resolve global symbols without providing raw ptr', () => {
@@ -27,16 +32,14 @@ describe('xffi > cimport & Core Exposing', () => {
     const isWin = process.platform === 'win32';
     if (!isWin) return;
 
-    const { Kernel32Impl: DynamicKernel32 } =
-      await import('../../packages/xffi/src/win/kernel32.js');
-    const threadId = DynamicKernel32.GetCurrentThreadId();
+    const threadId = Kernel32Impl.GetCurrentThreadId();
     expect(threadId).toBeGreaterThan(0);
 
-    const hProcess = DynamicKernel32.GetCurrentProcess();
+    const hProcess = Kernel32Impl.GetCurrentProcess();
     expect(hProcess).not.toBeNull();
     expect(hProcess).not.toBe(0);
 
-    const pHandle = DynamicKernel32.GetModuleHandleW('kernel32.dll');
+    const pHandle = Kernel32Impl.GetModuleHandleW('kernel32.dll');
     expect(pHandle).not.toBeNull();
     expect(pHandle).not.toBe(0);
   });
@@ -45,8 +48,6 @@ describe('xffi > cimport & Core Exposing', () => {
     const isWin = process.platform === 'win32';
     if (!isWin) return;
 
-    const { MsvcrtImpl } =
-      await import('../../packages/xffi/src/win/msvcrt.js');
     const memPtr = MsvcrtImpl.malloc(32);
     expect(memPtr).toBeDefined();
     expect(memPtr).not.toBe(0);

@@ -29,7 +29,7 @@ export async function disassembleBytes(options: {
     instructions: insns.map((i: any) => ({
       address: `0x${i.address.toString(16)}`,
       mnemonic: i.mnemonic,
-      opStr: i.opStr,
+      opStr: i.op_str ?? '',
       bytes: Buffer.from(i.bytes).toString('hex'),
     })),
   };
@@ -118,7 +118,7 @@ export async function compileC(options: CompileCOptions): Promise<{
         instructions = insns.map((i: any) => ({
           address: `0x${i.address.toString(16)}`,
           mnemonic: i.mnemonic,
-          opStr: i.opStr,
+          opStr: i.op_str ?? '',
           bytes: Buffer.from(i.bytes).toString('hex'),
         }));
       } catch {

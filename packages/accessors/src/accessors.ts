@@ -1,4 +1,4 @@
-import { Thread, Module } from 'bun-winapi';
+import { Thread } from 'bun-winapi';
 import type { ISyncCallableMemoryAccessor } from 'bun-xffi';
 import { CallThreadDiedError, NThread, type NThreadOptions } from 'bun-nthread';
 import { NShm } from 'bun-nshm';
@@ -6,19 +6,13 @@ import {
   HostAccessor,
   type HostAccessorSession,
   RedirectorHostAccessor,
-} from './middleware-accessor.js';
+} from './middleware/index.js';
 import {
   IndirectNThreadHostAccessor,
   NThreadRaceAccessor,
 } from './indirect-nthread-host-accessor.js';
 
 export type { HostAccessorSession };
-
-/**
- * Policy placeholder kept for compatibility. JVM attach moved to the
- * standalone `exoproc-java` plugin repository.
- */
-export type JavaAttachOption = boolean | 'auto' | 'stealth';
 
 /** What {@link createAccessor}'s `id` parameter identifies. */
 export type AccessorIdType = 'thread' | 'process' | 'processAllThreadIds';
@@ -124,14 +118,6 @@ export interface AccessorOptions {
    * the defaults".
    */
   sharedMemoryOptions?: Record<string, unknown>;
-  /**
-   * Whether to attach {@link NJavaAccessor} to the created accessor chain:
-   * - `false`: Do not attach njava.
-   * - `true`: Always attach njava (throws if JVM / jvm.dll is not found).
-   * - `'auto'` (default): Checks whether `jvm.dll` is loaded in the target
-   *   process via `GetModuleHandleA('jvm.dll')`, and automatically attaches njava if found.
-   */
-  njava?: JavaAttachOption;
 }
 
 /** Resolves `id` (a raw thread id) to its owning `{ pid, threadId }` pair. */
@@ -289,12 +275,6 @@ export async function createAccessor(
     accessor._options = opt;
     try {
       await accessor.init();
-      const njavaOpt = opt.njava ?? false;
-      if (njavaOpt === true || njavaOpt === 'stealth') {
-        throw new Error(
-          'JVM attach moved to the standalone "exoproc-java" plugin repo.',
-        );
-      }
       return accessor;
     } catch (err) {
       accessor.close();
@@ -302,43 +282,8 @@ export async function createAccessor(
     }
   };
 
-  if (options.njava === 'stealth') {
-    throw new Error(
-      'Stealth JVM attach moved to the standalone "exoproc-java" plugin repo.',
-    );
-  }
-
   if (options.backend || options.idType === 'thread') {
     return await initOne(id, options);
-  }
-
-  // If the target is a Java process and no specific idType was requested,
-  // iterate threads sequentially prioritizing HotSpot worker threads first
-  // to avoid racing onto a short-lived launcher / helper thread that exits.
-  if (!options.idType) {
-    try {
-      const modules = Module.getModules(id);
-      const isJava = modules.some((m) =>
-        /java(\.exe|w\.exe|\.dll)/i.test(m.name),
-      );
-      if (isJava) {
-        const threads = Thread.getThreads(id);
-        const candidateThreads =
-          threads.length > 1 ? [...threads.slice(1), threads[0]!] : threads;
-        for (const t of candidateThreads) {
-          try {
-            return await initOne(t.tid, {
-              ...options,
-              idType: 'thread',
-            });
-          } catch {
-            // Try next candidate thread
-          }
-        }
-      }
-    } catch {
-      // Fall through to standard race
-    }
   }
 
   try {

@@ -12,7 +12,6 @@ coverage/
 
 # Build outputs
 **/dist/
-dist-tests/
 release-assets/
 **/deps/
 build/

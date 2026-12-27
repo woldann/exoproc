@@ -342,11 +342,4 @@ describe('createAccessor + SyncStruct (level 2 / sharedMemory: true)', () => {
       await memory.deinit();
     }
   }, 30000);
-
-  test('njava: true throws guidance error pointing to exoproc-java plugin', async () => {
-    const proc = getGlobalDummyProcess();
-    expect(createAccessor(proc.pid, { njava: true })).rejects.toThrow(
-      /exoproc-java/,
-    );
-  }, 30000);
 });

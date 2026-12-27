@@ -11,7 +11,7 @@ import {
   AbstractSyncMemoryAccessor,
   LocalMemoryAccessor,
   RemoteMemoryAccessor,
-} from './accessor.js';
+} from './accessor/index.js';
 import { Kernel32Impl } from './win/kernel32.js';
 import { waitAsync, type WaitOutcome } from './waiter.js';
 

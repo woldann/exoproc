@@ -7,12 +7,15 @@ import {
   type IMemoryAccessor,
   type CMachineCode,
 } from 'bun-xffi';
+import {
+  encodeFarRelay,
+  encodeRel32Jump,
+  FAR_RELAY_SIZE,
+  isWithinRel32,
+} from 'bun-thunks';
 import { CapstoneX86, type Instruction } from 'bun-capstone';
 import { buildTrampoline, JMP_PATCH_SIZE } from './trampoline.js';
 import { HookNotEnabledError } from './errors.js';
-
-/** Bytes of a `jmp qword ptr [rip+0]; <abs u64>` far-detour relay stub. */
-const FAR_RELAY_SIZE = 14;
 
 /**
  * A single MinHook-style trampoline/detour hook. This is a data handle -- its
@@ -156,11 +159,9 @@ export class MinHook extends Native.HookManager<MinHookInstance> {
       targetAddr,
       detourAddr,
     );
-    const jmpDisp = jmpDest - (targetAddr + BigInt(JMP_PATCH_SIZE));
 
     const patch = Buffer.alloc(hook.affectedLength, 0x90); // pad with NOP
-    patch.writeUInt8(0xe9, 0);
-    patch.writeInt32LE(Number(jmpDisp), 1);
+    Buffer.from(encodeRel32Jump(targetAddr, jmpDest)).copy(patch, 0);
 
     const oldProtect = await memory.protect(
       targetAddr,
@@ -185,18 +186,12 @@ export class MinHook extends Native.HookManager<MinHookInstance> {
     targetAddr: bigint,
     detourAddr: bigint,
   ): Promise<bigint> {
-    const directDisp = detourAddr - (targetAddr + BigInt(JMP_PATCH_SIZE));
-    if (directDisp >= -0x80000000n && directDisp <= 0x7fffffffn) {
+    if (isWithinRel32(targetAddr + BigInt(JMP_PATCH_SIZE), detourAddr)) {
       return detourAddr;
     }
 
     const relayAddr = await this.ensureRelay(memory, hook, targetAddr);
-    // jmp qword ptr [rip+0] ; <abs detour u64> -- an unconditional absolute jump.
-    const stub = Buffer.alloc(FAR_RELAY_SIZE);
-    stub.writeUInt8(0xff, 0);
-    stub.writeUInt8(0x25, 1);
-    stub.writeUInt32LE(0, 2);
-    stub.writeBigUInt64LE(detourAddr, 6);
+    const stub = Buffer.from(encodeFarRelay(detourAddr));
     const oldProtect = await memory.protect(
       relayAddr,
       FAR_RELAY_SIZE,

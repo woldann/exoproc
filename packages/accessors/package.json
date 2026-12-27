@@ -14,7 +14,7 @@
   "types": "./dist/index.d.ts",
   "type": "module",
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "os": [
     "win32"
@@ -54,6 +54,8 @@
     "bun-winapi": "^0.8.0",
     "bun-nthread": "^0.8.0",
     "bun-nshm": "^0.7.1",
+    "bun-thunks": "^0.1.0",
+    "exoproc-ipc": "^0.8.0",
     "exoproc-utils": "^0.8.0"
   }
 }

@@ -47,8 +47,8 @@
     "setup": "bun run packages/exoproc/dist/cli.js setup",
     "doctor": "bun run packages/exoproc/dist/cli.js doctor",
     "typecheck": "bun check && bun check -p tests/tsconfig.json",
-    "lint": "bun check",
-    "lint:fix": "bun fmt",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "test": "bun test tests/utils/ tests/exoproc/ tests/plugin-sdk/",
@@ -64,12 +64,8 @@
     "@commitlint/cli": "^20.5.0",
     "@commitlint/config-conventional": "^20.5.0",
     "@types/bun": "latest",
-    "chalk": "^5.3.0",
-    "dotenv": "^17.4.2",
     "husky": "^9.0.11",
-    "typescript": "5.8.2",
-    "unzipper": "^0.12.3",
-    "winston": "^3.19.0"
+    "typescript": "5.8.2"
   },
   "overrides": {
     "mdast-util-to-markdown": "2.1.2"

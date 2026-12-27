@@ -15,7 +15,7 @@
   },
   "type": "module",
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "files": [
     "dist",

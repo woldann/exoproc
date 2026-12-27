@@ -56,8 +56,8 @@ This detects your installed AI agents, registers Exoproc's MCP server, and confi
 | **Process**      | `list_processes`, `spawn_process`, `execute_command`             |
 | **Session**      | `open_accessor`, `close_accessor`                                |
 | **Memory**       | `read_memory`, `write_memory`, `scan_pattern`, `allocate_memory` |
-| **Hooks**        | `minhook_install`, `minhook_remove`, `list_hooks`                |
-| **Execution**    | `nthread_call`, `execute_code`, `execute_local_code`             |
+| **Hooks**        | `hook_install`, `hook_remove`, `hook_events`, `list_hooks`       |
+| **Execution**    | `call`, `execute_code`, `execute_local_code`                     |
 | **JIT & Disasm** | `compile_c`, `compile_shellcode`, `disassemble`                  |
 | **Desktop**      | `list_windows`, `take_screenshot`                                |
 
