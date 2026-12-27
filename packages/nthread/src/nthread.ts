@@ -490,6 +490,9 @@ export class NThread extends InittableMiddlewareAccessor {
       // Capture initial state while thread is suspended
       this.fetchContext();
       this.savedContext = this.ctx.clone();
+      const origRip = this.savedContext.Rip;
+      const origRsp = this.savedContext.Rsp;
+      const origJumpReg = this.savedContext[stubs.jumpRegKey];
 
       if (this.options.isParked) {
         if (!this.isCallRspSet()) {
@@ -517,9 +520,16 @@ export class NThread extends InittableMiddlewareAccessor {
       // call sets RIP = jumpStub, applies context, waits for spinStub
       await this.root.call(stubs.jumpStub as any);
 
-      // Thread is parked. Fetch context into ctx so subsequent setup operates on parked thread.
-      // savedContext remains the pristine initial context captured before redirection.
+      // Thread is parked at spinStub. Re-capture savedContext after landing
+      // (mirroring original C NThread's nthread_init_ex): if the thread was
+      // suspended mid-syscall, the pre-redirect snapshot lacks the real return
+      // registers (e.g. Rax/R10/R11). Restore only the fields overwritten by
+      // the jump redirect itself (Rip, Rsp, jumpRegKey).
       this.fetchContext();
+      this.savedContext.copyFrom(this.ctx);
+      this.savedContext.Rip = origRip;
+      this.savedContext.Rsp = origRsp;
+      this.savedContext[stubs.jumpRegKey] = origJumpReg;
 
       if (!this.isCallRspSet()) {
         const stackBegin = this.calcStackBegin();
@@ -593,6 +603,9 @@ export class NThread extends InittableMiddlewareAccessor {
 
       this.fetchContext();
       this.savedContext = this.ctx.clone();
+      const origRip = this.savedContext.Rip;
+      const origRsp = this.savedContext.Rsp;
+      const origJumpReg = this.savedContext[stubs.jumpRegKey];
 
       if (this.options.isParked) {
         if (!this.isCallRspSet()) {
@@ -617,6 +630,10 @@ export class NThread extends InittableMiddlewareAccessor {
       this.root.callSync(stubs.jumpStub as any);
 
       this.fetchContext();
+      this.savedContext.copyFrom(this.ctx);
+      this.savedContext.Rip = origRip;
+      this.savedContext.Rsp = origRsp;
+      this.savedContext[stubs.jumpRegKey] = origJumpReg;
 
       if (!this.isCallRspSet()) {
         const stackBegin = this.calcStackBegin();
