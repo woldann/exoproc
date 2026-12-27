@@ -657,12 +657,18 @@ export function createScope(
     readString: (
       address: unknown,
       opts?:
-        { size?: number; encoding?: 'utf8' | 'utf16le' } | 'utf8' | 'utf16le',
+        | { size?: number; encoding?: 'utf8' | 'utf16le' }
+        | 'utf8'
+        | 'utf16le'
+        | number,
     ) => {
+      const defaultEnc: 'utf8' | 'utf16le' = preferUnicode ? 'utf16le' : 'utf8';
       const normalizedOpts =
         typeof opts === 'string'
           ? { encoding: opts, accessor }
-          : { ...opts, accessor };
+          : typeof opts === 'number'
+            ? { size: opts, encoding: defaultEnc, accessor }
+            : { encoding: defaultEnc, ...opts, accessor };
       return isSync && typeof accAny.readSync === 'function'
         ? readStringSync(address as any, normalizedOpts as any)
         : readString(address as any, normalizedOpts);
