@@ -15,12 +15,15 @@ import {
   type IHostAccessor,
   makeStub,
 } from 'bun-xffi';
+import { addRspRetThunk } from 'bun-thunks';
+import { globalAddressAccess } from 'exoproc-utils';
 import {
   getRandomSpinStub,
   getRandomPushretStub,
   getRandomJumpStub,
   getRandomRetStub,
   getRandomAddRsp28RetStub,
+  registerThreadStubs,
   whenStubsReady,
   type ThreadStubs,
 } from './stubs.js';
@@ -478,6 +481,7 @@ export class NThread extends InittableMiddlewareAccessor {
     }
 
     const stubs = this.stubs as ThreadStubs;
+    registerThreadStubs(this.processId, stubs);
     this.nativeThread = Native.Thread.open(this.threadId);
 
     try {
@@ -581,6 +585,7 @@ export class NThread extends InittableMiddlewareAccessor {
     }
 
     const stubs = this.stubs as ThreadStubs;
+    registerThreadStubs(this.processId, stubs);
     this.nativeThread = Native.Thread.open(this.threadId);
 
     try {
@@ -786,28 +791,22 @@ export class NThread extends InittableMiddlewareAccessor {
       // Get or allocate a per-N_stack stub: add rsp,(0x28+N_stack*8); ret
       let stubAddr = this._stackArgStubs.get(N_stack);
       if (!stubAddr) {
-        const N = 0x28 + N_stack * 8;
-        const stubBytes: number[] =
-          N <= 0x7f
-            ? [0x48, 0x83, 0xc4, N, 0xc3]
-            : [
-                0x48,
-                0x81,
-                0xc4,
-                N & 0xff,
-                (N >> 8) & 0xff,
-                (N >> 16) & 0xff,
-                (N >> 24) & 0xff,
-                0xc3,
-              ];
-        while (stubBytes.length < 16) stubBytes.push(0x90);
-        const allocAddr = await this.alloc(
-          16,
-          null,
-          MemoryProtection.EXECUTE_READWRITE,
-        );
-        await this.write(allocAddr, Buffer.from(stubBytes));
-        stubAddr = BigInt(resolveAddress(allocAddr));
+        const stackBytes = 0x28 + N_stack * 8;
+        const thunk = addRspRetThunk(stackBytes);
+        const shared = globalAddressAccess.find(thunk.key, this.processId);
+        if (shared) {
+          stubAddr = shared.address;
+        } else {
+          const code = Buffer.from(thunk.bytes!);
+          const allocAddr = await this.alloc(
+            Math.max(16, code.length),
+            null,
+            MemoryProtection.EXECUTE_READWRITE,
+          );
+          await this.write(allocAddr, code);
+          stubAddr = BigInt(resolveAddress(allocAddr));
+          globalAddressAccess.grant(thunk.key, stubAddr, this.processId);
+        }
         this._stackArgStubs.set(N_stack, stubAddr);
       }
 
@@ -827,7 +826,11 @@ export class NThread extends InittableMiddlewareAccessor {
         } else if (argType === 'f64') {
           slotBuf.writeDoubleLE(Number(v), 0);
         } else {
-          slotBuf.writeBigUInt64LE(BigInt(resolveAddress(v)));
+          slotBuf.writeBigUInt64LE(
+            typeof v === 'bigint'
+              ? BigInt.asUintN(64, v)
+              : BigInt(resolveAddress(v)),
+          );
         }
         await this.write(callRsp + 40n + BigInt(n * 8), slotBuf);
       }
@@ -863,7 +866,10 @@ export class NThread extends InittableMiddlewareAccessor {
         else if (i === 2) ctx.R8 = bits;
         else ctx.R9 = bits;
       } else {
-        const bits = BigInt(resolveAddress(v));
+        const bits =
+          typeof v === 'bigint'
+            ? BigInt.asUintN(64, v)
+            : BigInt(resolveAddress(v));
         if (i === 0) ctx.Rcx = bits;
         else if (i === 1) ctx.Rdx = bits;
         else if (i === 2) ctx.R8 = bits;
@@ -970,28 +976,22 @@ export class NThread extends InittableMiddlewareAccessor {
       // Get or allocate a per-N_stack stub: add rsp,(0x28+N*8); ret
       let stubAddr = this._stackArgStubs.get(N_stack);
       if (!stubAddr) {
-        const N = 0x28 + N_stack * 8;
-        const stubBytes: number[] =
-          N <= 0x7f
-            ? [0x48, 0x83, 0xc4, N, 0xc3]
-            : [
-                0x48,
-                0x81,
-                0xc4,
-                N & 0xff,
-                (N >> 8) & 0xff,
-                (N >> 16) & 0xff,
-                (N >> 24) & 0xff,
-                0xc3,
-              ];
-        while (stubBytes.length < 16) stubBytes.push(0x90);
-        const allocAddr = this.allocSync(
-          16,
-          null,
-          MemoryProtection.EXECUTE_READWRITE,
-        );
-        this.writeSync(allocAddr, Buffer.from(stubBytes));
-        stubAddr = BigInt(resolveAddress(allocAddr));
+        const stackBytes = 0x28 + N_stack * 8;
+        const thunk = addRspRetThunk(stackBytes);
+        const shared = globalAddressAccess.find(thunk.key, this.processId);
+        if (shared) {
+          stubAddr = shared.address;
+        } else {
+          const code = Buffer.from(thunk.bytes!);
+          const allocAddr = this.allocSync(
+            Math.max(16, code.length),
+            null,
+            MemoryProtection.EXECUTE_READWRITE,
+          );
+          this.writeSync(allocAddr, code);
+          stubAddr = BigInt(resolveAddress(allocAddr));
+          globalAddressAccess.grant(thunk.key, stubAddr, this.processId);
+        }
         this._stackArgStubs.set(N_stack, stubAddr);
       }
 
@@ -1011,7 +1011,11 @@ export class NThread extends InittableMiddlewareAccessor {
         } else if (argType === 'f64') {
           slotBuf.writeDoubleLE(Number(v), 0);
         } else {
-          slotBuf.writeBigUInt64LE(BigInt(resolveAddress(v)));
+          slotBuf.writeBigUInt64LE(
+            typeof v === 'bigint'
+              ? BigInt.asUintN(64, v)
+              : BigInt(resolveAddress(v)),
+          );
         }
         this.writeSync(callRsp + 40n + BigInt(n * 8), slotBuf);
       }
@@ -1046,7 +1050,10 @@ export class NThread extends InittableMiddlewareAccessor {
         else if (i === 2) ctx.R8 = bits;
         else ctx.R9 = bits;
       } else {
-        const bits = BigInt(resolveAddress(v));
+        const bits =
+          typeof v === 'bigint'
+            ? BigInt.asUintN(64, v)
+            : BigInt(resolveAddress(v));
         if (i === 0) ctx.Rcx = bits;
         else if (i === 1) ctx.Rdx = bits;
         else if (i === 2) ctx.R8 = bits;

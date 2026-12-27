@@ -1,4 +1,5 @@
 import { type IMemoryAccessor, resolveAddress } from 'bun-xffi';
+import { encodeRel32Jump, isWithinRel32, REL32_INSN_SIZE } from 'bun-thunks';
 import {
   CapstoneX86,
   type Instruction,
@@ -9,7 +10,7 @@ import {
 import { TrampolineRelocationError, TrampolineSpaceError } from './errors.js';
 
 /** Size of the JMP written at the hooked function: `E9 rel32`. */
-export const JMP_PATCH_SIZE = 5;
+export const JMP_PATCH_SIZE = REL32_INSN_SIZE;
 
 export interface Trampoline {
   /** Address of the trampoline in the target process. */
@@ -121,16 +122,14 @@ export async function buildTrampoline(
   // jmp rel32 back to the first untouched instruction after the patch.
   const jmpInsnAddr = trampolineAddr + BigInt(writeOffset);
   const jmpTarget = targetAddr + BigInt(patchLength);
-  const jmpDisp = jmpTarget - (jmpInsnAddr + BigInt(JMP_PATCH_SIZE));
-  if (jmpDisp < -0x80000000n || jmpDisp > 0x7fffffffn) {
+  if (!isWithinRel32(jmpInsnAddr + BigInt(JMP_PATCH_SIZE), jmpTarget)) {
     // allocNear searches within +/-2GB specifically so this can't happen;
     // this is a sanity check, not an expected runtime path.
     throw new TrampolineRelocationError(
       'allocNear returned a trampoline address too far for a rel32 jmp-back',
     );
   }
-  code.writeUInt8(0xe9, writeOffset);
-  code.writeInt32LE(Number(jmpDisp), writeOffset + 1);
+  Buffer.from(encodeRel32Jump(jmpInsnAddr, jmpTarget)).copy(code, writeOffset);
 
   await memory.write(trampolineAddr, code);
 
