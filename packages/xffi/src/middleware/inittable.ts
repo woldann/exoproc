@@ -2,7 +2,10 @@ import type { AddressLike } from '../pointer.js';
 import type { CFunction } from '../cfunction.js';
 import type { CMachineCode } from '../cmachinecode.js';
 import type { CCallResult } from '../types.js';
-import type { ISyncCallableMemoryAccessor } from '../iaccessor.js';
+import type {
+  AllocNearOptions,
+  ISyncCallableMemoryAccessor,
+} from '../iaccessor.js';
 import {
   ConcurrentInitError,
   isInittableAccessor,
@@ -294,6 +297,19 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     });
   }
 
+  override async allocNear(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): Promise<AddressLike> {
+    return runInCall(async () => {
+      if (!this.isInitializing) {
+        await this.init();
+      }
+      return this.allocNearAfterInit(target, size, options);
+    });
+  }
+
   override readSync(address: AddressLike, size: number, offset = 0): Buffer {
     return runInCall(() => {
       if (!this.isInitializingSync) {
@@ -379,6 +395,19 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     });
   }
 
+  override allocNearSync(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): AddressLike {
+    return runInCall(() => {
+      if (!this.isInitializingSync) {
+        this.initSync();
+      }
+      return this.allocNearAfterInitSync(target, size, options);
+    });
+  }
+
   protected async readAfterInit(
     address: AddressLike,
     size: number,
@@ -418,6 +447,22 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     allocationType?: any,
   ): Promise<AddressLike> {
     return super.alloc(size, address, protection, allocationType);
+  }
+
+  protected async allocNearAfterInit(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): Promise<AddressLike> {
+    return super.allocNear(target, size, options);
+  }
+
+  protected allocNearAfterInitSync(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): AddressLike {
+    return super.allocNearSync(target, size, options);
   }
 
   protected allocAfterInitSync(

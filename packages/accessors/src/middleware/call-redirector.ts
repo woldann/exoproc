@@ -152,26 +152,55 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
     }
   }
 
+  private async queryWithBuffer(
+    address: AddressLike,
+    tempAddr: AddressLike,
+    info: MemoryBasicInformation,
+  ): Promise<MemoryBasicInformation> {
+    const bytesReturned = await this.root.call(
+      Kernel32Impl.VirtualQuery,
+      resolveAddress(address),
+      tempAddr,
+      info.size,
+    );
+    if (!bytesReturned || Number(bytesReturned) === 0) {
+      throw new Error(
+        `VirtualQuery failed in remote process at address ${resolveAddress(address)}`,
+      );
+    }
+    const buffer = await this.root.read(tempAddr, info.size);
+    info.writeSync(buffer, 0);
+    return info;
+  }
+
+  private queryWithBufferSync(
+    address: AddressLike,
+    tempAddr: AddressLike,
+    info: MemoryBasicInformation,
+  ): MemoryBasicInformation {
+    const bytesReturned = this.root.callSync(
+      Kernel32Impl.VirtualQuery,
+      resolveAddress(address),
+      tempAddr,
+      info.size,
+    );
+    if (!bytesReturned || Number(bytesReturned) === 0) {
+      throw new Error(
+        `VirtualQuery failed in remote process at address ${resolveAddress(address)}`,
+      );
+    }
+    const buffer = this.root.readSync(tempAddr, info.size);
+    info.writeSync(buffer, 0);
+    return info;
+  }
+
   override async query(address: AddressLike): Promise<MemoryBasicInformation> {
     const info = new MemoryBasicInformation();
     // Allocate a temporary 48-byte buffer in the target process using root.alloc
     // to store the MEMORY_BASIC_INFORMATION structure
     const tempAddr = await this.root.alloc(info.size);
     try {
-      const bytesReturned = await this.root.call(
-        Kernel32Impl.VirtualQuery,
-        resolveAddress(address),
-        tempAddr,
-        info.size,
-      );
-      if (!bytesReturned || Number(bytesReturned) === 0) {
-        throw new Error(
-          `VirtualQuery failed in remote process at address ${resolveAddress(address)}`,
-        );
-      }
-      const buffer = await this.root.read(tempAddr, info.size);
-      info.writeSync(buffer, 0);
-      return info;
+      return await this.queryWithBuffer(address, tempAddr, info);
     } finally {
       await this.root.free(tempAddr);
     }
@@ -182,20 +211,7 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
     const info = new MemoryBasicInformation();
     const tempAddr = this.root.allocSync(info.size);
     try {
-      const bytesReturned = this.root.callSync(
-        Kernel32Impl.VirtualQuery,
-        resolveAddress(address),
-        tempAddr,
-        info.size,
-      );
-      if (!bytesReturned || Number(bytesReturned) === 0) {
-        throw new Error(
-          `VirtualQuery failed in remote process at address ${resolveAddress(address)}`,
-        );
-      }
-      const buffer = this.root.readSync(tempAddr, info.size);
-      info.writeSync(buffer, 0);
-      return info;
+      return this.queryWithBufferSync(address, tempAddr, info);
     } finally {
       this.root.freeSync(tempAddr);
     }
@@ -206,13 +222,8 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
    * process does the work itself via `call` (in-process VirtualQuery /
    * VirtualAlloc), not VirtualQueryEx/VirtualAllocEx reaching in from ours.
    *
-   * `allocNear` is a search loop rather than a single Win32 call, so this
-   * override drives it entirely through the sibling `this.query()` /
-   * `this.alloc()` (each already a remote `call`, and each still composed with
-   * subclasses like {@link IndirectCallRedirectorAccessor}). Because every probe
-   * is an expensive round-trip here, it walks one region per `VirtualQuery`
-   * using the reported `RegionSize`, instead of the base accessor's naive
-   * fixed 64KB grid steps.
+   * Reuses a single 48-byte remote MEMORY_BASIC_INFORMATION buffer across the
+   * entire walk (instead of allocating and freeing it on every region probe).
    */
   override async allocNear(
     target: AddressLike,
@@ -224,9 +235,6 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
     const allocationType = (MemoryState.COMMIT |
       MemoryState.RESERVE) as MemoryState;
 
-    // Try to claim a free region: VirtualAlloc runs in the target (sibling
-    // override) at the exact granularity-aligned candidate -- the allocation
-    // is made by the process itself.
     const tryRegion = async (
       info: MemoryBasicInformation,
     ): Promise<AddressLike | null> => {
@@ -240,36 +248,52 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
       }
     };
 
-    // Probe the target's own region once, then walk outward from its edges.
-    const first = await this.query(range.target);
-    const firstHit = await tryRegion(first);
-    if (firstHit !== null) return firstHit;
-    const firstBase = BigInt(resolveAddress(first.BaseAddress));
-    const firstSize = BigInt(first.RegionSize) || 0x10000n;
+    const info = new MemoryBasicInformation();
+    const tempAddr = await this.root.alloc(info.size);
+    try {
+      // Probe the target's own region once, then walk outward from its edges.
+      // Check upward first: VirtualAlloc usually leaves free address space
+      // immediately above newly mapped regions, whereas walking downward
+      // can hit thousands of 4 KB committed pages one by one.
+      const first = await this.queryWithBuffer(range.target, tempAddr, info);
+      const firstHit = await tryRegion(first);
+      if (firstHit !== null) return firstHit;
+      const firstBase = BigInt(resolveAddress(first.BaseAddress));
+      const firstSize = BigInt(first.RegionSize) || 0x10000n;
+      const firstAllocBase = BigInt(resolveAddress(first.AllocationBase));
 
-    // Downward: each VirtualQuery jumps to the region just below the last.
-    let cursor = firstBase - 1n;
-    while (cursor >= range.minAddr) {
-      const info = await this.query(cursor);
-      const hit = await tryRegion(info);
-      if (hit !== null) return hit;
-      const base = BigInt(resolveAddress(info.BaseAddress));
-      const next = base - 1n;
-      if (next >= cursor) break; // no downward progress -- stop
-      cursor = next;
-    }
+      // Upward: each VirtualQuery jumps to the first address past the last region.
+      let cursor = firstBase + firstSize;
+      while (cursor <= range.maxAddr) {
+        await this.queryWithBuffer(cursor, tempAddr, info);
+        const hit = await tryRegion(info);
+        if (hit !== null) return hit;
+        const base = BigInt(resolveAddress(info.BaseAddress));
+        const regionSize = BigInt(info.RegionSize) || 0x10000n;
+        const next = base + regionSize;
+        if (next <= cursor) break; // no upward progress -- stop
+        cursor = next;
+      }
 
-    // Upward: each VirtualQuery jumps to the first address past the last region.
-    cursor = firstBase + firstSize;
-    while (cursor <= range.maxAddr) {
-      const info = await this.query(cursor);
-      const hit = await tryRegion(info);
-      if (hit !== null) return hit;
-      const base = BigInt(resolveAddress(info.BaseAddress));
-      const regionSize = BigInt(info.RegionSize) || 0x10000n;
-      const next = base + regionSize;
-      if (next <= cursor) break; // no upward progress -- stop
-      cursor = next;
+      // Downward: skip entire allocations via AllocationBase when committed/reserved.
+      const downStart =
+        firstAllocBase > 0n && firstAllocBase <= firstBase
+          ? firstAllocBase
+          : firstBase;
+      cursor = downStart - 1n;
+      while (cursor >= range.minAddr) {
+        await this.queryWithBuffer(cursor, tempAddr, info);
+        const hit = await tryRegion(info);
+        if (hit !== null) return hit;
+        const base = BigInt(resolveAddress(info.BaseAddress));
+        const allocBase = BigInt(resolveAddress(info.AllocationBase));
+        const stepBase = allocBase > 0n && allocBase <= base ? allocBase : base;
+        const next = stepBase - 1n;
+        if (next >= cursor) break; // no downward progress -- stop
+        cursor = next;
+      }
+    } finally {
+      await this.root.free(tempAddr);
     }
 
     throw new AllocNearRangeError(range.target, range.maxDistance);
@@ -280,8 +304,7 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
     size: number,
     options: AllocNearOptions = {},
   ): AddressLike {
-    // Sync twin of allocNear() -- same walk, same shared computeNearAllocRange/
-    // freeRegionCandidate helpers, driven with querySync/allocSync instead.
+    // Sync twin of allocNear() -- reuses a single remote temp buffer across probes.
     const range = computeNearAllocRange(target, options);
     const protection = options.protection ?? MemoryProtection.EXECUTE_READWRITE;
     const allocationType = (MemoryState.COMMIT |
@@ -297,33 +320,46 @@ export class CallRedirectorAccessor extends MiddlewareAccessor {
       }
     };
 
-    const first = this.querySync(range.target);
-    const firstHit = tryRegion(first);
-    if (firstHit !== null) return firstHit;
-    const firstBase = BigInt(resolveAddress(first.BaseAddress));
-    const firstSize = BigInt(first.RegionSize) || 0x10000n;
+    const info = new MemoryBasicInformation();
+    const tempAddr = this.root.allocSync(info.size);
+    try {
+      const first = this.queryWithBufferSync(range.target, tempAddr, info);
+      const firstHit = tryRegion(first);
+      if (firstHit !== null) return firstHit;
+      const firstBase = BigInt(resolveAddress(first.BaseAddress));
+      const firstSize = BigInt(first.RegionSize) || 0x10000n;
+      const firstAllocBase = BigInt(resolveAddress(first.AllocationBase));
 
-    let cursor = firstBase - 1n;
-    while (cursor >= range.minAddr) {
-      const info = this.querySync(cursor);
-      const hit = tryRegion(info);
-      if (hit !== null) return hit;
-      const base = BigInt(resolveAddress(info.BaseAddress));
-      const next = base - 1n;
-      if (next >= cursor) break;
-      cursor = next;
-    }
+      let cursor = firstBase + firstSize;
+      while (cursor <= range.maxAddr) {
+        this.queryWithBufferSync(cursor, tempAddr, info);
+        const hit = tryRegion(info);
+        if (hit !== null) return hit;
+        const base = BigInt(resolveAddress(info.BaseAddress));
+        const regionSize = BigInt(info.RegionSize) || 0x10000n;
+        const next = base + regionSize;
+        if (next <= cursor) break;
+        cursor = next;
+      }
 
-    cursor = firstBase + firstSize;
-    while (cursor <= range.maxAddr) {
-      const info = this.querySync(cursor);
-      const hit = tryRegion(info);
-      if (hit !== null) return hit;
-      const base = BigInt(resolveAddress(info.BaseAddress));
-      const regionSize = BigInt(info.RegionSize) || 0x10000n;
-      const next = base + regionSize;
-      if (next <= cursor) break;
-      cursor = next;
+      const downStart =
+        firstAllocBase > 0n && firstAllocBase <= firstBase
+          ? firstAllocBase
+          : firstBase;
+      cursor = downStart - 1n;
+      while (cursor >= range.minAddr) {
+        this.queryWithBufferSync(cursor, tempAddr, info);
+        const hit = tryRegion(info);
+        if (hit !== null) return hit;
+        const base = BigInt(resolveAddress(info.BaseAddress));
+        const allocBase = BigInt(resolveAddress(info.AllocationBase));
+        const stepBase = allocBase > 0n && allocBase <= base ? allocBase : base;
+        const next = stepBase - 1n;
+        if (next >= cursor) break;
+        cursor = next;
+      }
+    } finally {
+      this.root.freeSync(tempAddr);
     }
 
     throw new AllocNearRangeError(range.target, range.maxDistance);

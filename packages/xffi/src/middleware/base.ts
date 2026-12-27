@@ -1,6 +1,9 @@
 import { type AddressLike, NativeMemory } from '../pointer.js';
 import { AbstractSyncMemoryAccessor } from '../accessor/index.js';
-import type { ISyncCallableMemoryAccessor } from '../iaccessor.js';
+import type {
+  AllocNearOptions,
+  ISyncCallableMemoryAccessor,
+} from '../iaccessor.js';
 import type { CFunction } from '../cfunction.js';
 import type { CMachineCode } from '../cmachinecode.js';
 import type { CCallResult } from '../types.js';
@@ -170,6 +173,14 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
     return this.backend.alloc(size, address, protection, allocationType);
   }
 
+  override async allocNear(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): Promise<AddressLike> {
+    return this.backend.allocNear(target, size, options);
+  }
+
   override async free(
     address: AddressLike,
     size = 0,
@@ -233,6 +244,14 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
     allocationType?: any,
   ): AddressLike {
     return this.backend.allocSync(size, address, protection, allocationType);
+  }
+
+  override allocNearSync(
+    target: AddressLike,
+    size: number,
+    options?: AllocNearOptions,
+  ): AddressLike {
+    return this.backend.allocNearSync(target, size, options);
   }
 
   freeSync(address: AddressLike, size = 0, freeType?: any): boolean {
