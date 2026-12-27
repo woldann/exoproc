@@ -3,6 +3,7 @@ export * from './pointer.js';
 export * from './win/defines.js';
 export * from './iaccessor.js';
 export * from './accessor.js';
+export * from './worker-local-accessor.js';
 export * from './near-alloc.js';
 export * from './middleware-accessor.js';
 export * from './callable-accessor.js';

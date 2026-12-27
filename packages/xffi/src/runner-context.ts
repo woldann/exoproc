@@ -90,7 +90,10 @@ export async function runOn<T>(
   }
 
   if (options.timeoutMs && options.timeoutMs > 0) {
-    let timer: any;
+    const taskPromise = getStorage().run(ctx, async () => fn(scope));
+    // Prevent an unhandledRejection crash if the task settles/fails after timeout wins.
+    taskPromise.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () =>
@@ -99,12 +102,9 @@ export async function runOn<T>(
       );
     });
     try {
-      return await Promise.race([
-        getStorage().run(ctx, async () => fn(scope)),
-        timeoutPromise,
-      ]);
+      return await Promise.race([taskPromise, timeoutPromise]);
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (isSync) currentSyncContext = prevSync;
     }
   }

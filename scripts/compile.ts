@@ -67,6 +67,7 @@ async function main() {
     }
     const assets = [
       join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
+      join(ROOT_DIR, 'packages', 'xffi', 'dist', 'local-call-worker.js'),
       join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),
     ];
     for (const asset of assets) {

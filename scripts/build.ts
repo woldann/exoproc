@@ -170,11 +170,17 @@ async function buildAll() {
         process.argv.includes('--standalone') ||
         process.env.STANDALONE_BUNDLE === '1';
 
+      const isWorkerEntry = workerEntries.some(
+        (f) => join(srcDir, f) === entry,
+      );
       const isSelfContained =
-        isStandaloneFlag && basename(pkgPath) === 'exoproc';
+        isWorkerEntry || (isStandaloneFlag && basename(pkgPath) === 'exoproc');
 
       if (isSelfContained) {
-        // Self-contained bundle for dev testing / single-file execution
+        // Self-contained bundle for standalone workers and single-file execution.
+        if (isWorkerEntry) {
+          buildArgs.push('--tsconfig-raw={"compilerOptions":{}}');
+        }
       } else {
         buildArgs.push('--external', '*');
       }
