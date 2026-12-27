@@ -17,11 +17,14 @@ export {
   PIPE_OP,
 } from './pipe-bridge.js';
 export type { PipeBridgeOptions } from './pipe-bridge.js';
+export { createPipeCallLoopThunk } from './pipe-call-loop.js';
+export type { PipeCallLoopThunkOptions } from './pipe-call-loop.js';
 export {
   createHookBridgeThunk,
   createHookDispatchThunk,
   createHookPipeThunk,
   HOOK_ACTION,
+  HOOK_CALL_HEADER_SIZE,
   HOOK_CALL_ORIG_HEADER_SIZE,
   HOOK_FRAME_TYPE,
   HOOK_HIT_HEADER_SIZE,

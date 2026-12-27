@@ -17,22 +17,26 @@ export const HOOK_FRAME_TYPE = {
 export const HOOK_SUBTYPE = {
   HIT: 0x01,
   ORIG_RESULT: 0x02,
+  CALL_RESULT: 0x03,
 } as const;
 
 /** JS -> Target action (byte 0 of CALLBACK_RES payload). */
 export const HOOK_ACTION = {
   RESUME: 0x00,
   CALL_ORIGINAL: 0x01,
+  CALL: 0x02,
 } as const;
 
 /** Fixed byte length of the `HIT` header before `args[]`. */
 export const HOOK_HIT_HEADER_SIZE = 16;
-/** Fixed byte length of the `ORIG_RESULT` payload. */
+/** Fixed byte length of the `ORIG_RESULT` / `CALL_RESULT` payload. */
 export const HOOK_ORIG_RESULT_SIZE = 24;
 /** Fixed byte length of the `RESUME` payload. */
 export const HOOK_RESUME_SIZE = 16;
 /** Fixed byte length of the `CALL_ORIGINAL` header before `args[]`. */
 export const HOOK_CALL_ORIG_HEADER_SIZE = 8;
+/** Fixed byte length of the generic `CALL` header (`[action, pad3, argCount, fnAddr]`). */
+export const HOOK_CALL_HEADER_SIZE = 16;
 
 function align16(value: number): number {
   return (value + 15) & ~15;
@@ -157,6 +161,18 @@ export function createHookDispatchThunk(
       signature: { returns: 'u64', args: [...options.argTypes] },
     }),
   };
+  // Shared all-GPR dynamic caller for arbitrary Win32 RPC calls (`HOOK_ACTION.CALL`).
+  // When `options.mask === 0`, ThunkRegistry deduplicates this to the exact same slot.
+  const callDynamicGpr: ThunkDef =
+    options.mask === 0
+      ? callDynamic
+      : {
+          key: 'call:dynamic:m0:call',
+          kind: 'callable',
+          bytes: buildCallThunkBytes({
+            signature: { returns: 'u64', args: [] },
+          }),
+        };
 
   return defineThunk(
     `hook:js_dispatch:${options.pipeName}:${options.tlsSlot}:m${options.mask}:a${maxArgs}:${floatReturn ? 'f' : 'i'}`,
@@ -171,6 +187,8 @@ export function createHookDispatchThunk(
       const fallbackNoHandleLbl = t.createLabel();
       const pipeFailLbl = t.createLabel();
       const onCallOrigLbl = t.createLabel();
+      const onCallLbl = t.createLabel();
+      const sendResultLbl = t.createLabel();
       const doneLbl = t.createLabel();
 
       t.asm((a) => {
@@ -305,6 +323,8 @@ export function createHookDispatchThunk(
           a.cmp('eax', HOOK_ACTION.CALL_ORIGINAL);
         });
         t.je(onCallOrigLbl);
+        t.asm((a) => a.cmp('eax', HOOK_ACTION.CALL));
+        t.je(onCallLbl);
 
         // RESUME
         t.asm((a) => a.mov('rax', qword('r13', 8)));
@@ -323,8 +343,26 @@ export function createHookDispatchThunk(
         }
         t.asm((a) => {
           a.mov(qword('r13', 16), 'rax');
-          a.mov('eax', dword('rsp', offHookId));
           a.mov(dword('r13', 0), HOOK_SUBTYPE.ORIG_RESULT);
+        });
+        t.jmp(sendResultLbl);
+
+        // Generic CALL(fnAddress, argCount, args[]) on this exact thread
+        t.bind(onCallLbl);
+        t.asm((a) => {
+          a.mov('rcx', qword('r13', 8));
+          a.mov('edx', dword('r13', 4));
+          a.lea('r8', qword('r13', HOOK_CALL_HEADER_SIZE));
+        });
+        t.call(callDynamicGpr);
+        t.asm((a) => {
+          a.mov(qword('r13', 16), 'rax');
+          a.mov(dword('r13', 0), HOOK_SUBTYPE.CALL_RESULT);
+        });
+
+        t.bind(sendResultLbl);
+        t.asm((a) => {
+          a.mov('eax', dword('rsp', offHookId));
           a.mov(dword('r13', 4), 'eax');
           a.mov(dword('r13', 8), 'r15d');
           a.mov(dword('r13', 12), 0);
