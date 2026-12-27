@@ -1,11 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { MinHook } from 'bun-minhook';
 import { getThunkRegistry, installCallThunk } from 'bun-thunks';
-import {
-  createAccessor,
-  DetourInterceptManager,
-  InterceptDetourManager,
-} from 'exoproc-accessors';
+import { createAccessor } from 'exoproc-accessors';
+import { DetourInterceptManager, InterceptDetourManager } from 'exoproc-hooks';
 import {
   cmachinecode,
   createCFunction,

@@ -15,6 +15,7 @@
     { "path": "../minhook" },
     { "path": "../capstone/core" },
     { "path": "../accessors" },
+    { "path": "../hooks" },
     { "path": "../ipc" },
     { "path": "../asm" },
     { "path": "../utils" }

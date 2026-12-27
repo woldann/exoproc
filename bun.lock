@@ -72,12 +72,27 @@
         "bun-xffi": "^0.8.0",
         "exoproc-accessors": "^0.8.0",
         "exoproc-asm": "^0.7.1",
+        "exoproc-hooks": "^0.1.0",
         "exoproc-ipc": "^0.8.0",
         "exoproc-plugin-sdk": "^0.2.0",
         "exoproc-utils": "^0.8.0",
         "picocolors": "^1.1.1",
         "win32-abi": "^0.7.1",
         "zod": "^3.24.1",
+      },
+    },
+    "packages/hooks": {
+      "name": "exoproc-hooks",
+      "version": "0.1.0",
+      "dependencies": {
+        "bun-thunks": "^0.1.0",
+        "bun-winapi": "^0.8.0",
+        "bun-xffi": "^0.8.0",
+        "exoproc-accessors": "^0.8.0",
+        "exoproc-ipc": "^0.8.0",
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
       },
     },
     "packages/ipc": {
@@ -409,6 +424,8 @@
 
     "exoproc-dummy": ["exoproc-dummy@workspace:packages/dummy"],
 
+    "exoproc-hooks": ["exoproc-hooks@workspace:packages/hooks"],
+
     "exoproc-ipc": ["exoproc-ipc@workspace:packages/ipc"],
 
     "exoproc-plugin-sdk": ["exoproc-plugin-sdk@workspace:packages/plugin-sdk"],
@@ -727,6 +744,8 @@
 
     "exoproc-accessors/@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
+    "exoproc-hooks/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
+
     "express/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 
     "import-fresh/resolve-from": ["resolve-from@4.0.0", "", {}, "sha512-pb/MYmXstAkysRFx8piNI1tGFNQIFA3vkE3Gq4EuA1dF6gHp/+vgZqsCGJapvy8N3Q+4o7FwvquPJcnZ7RYy4g=="],
@@ -742,6 +761,8 @@
     "bun-xffi/@types/bun/bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
 
     "exoproc-accessors/@types/bun/bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
+
+    "exoproc-hooks/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
     "read-yaml-file/js-yaml/argparse": ["argparse@1.0.10", "", { "dependencies": { "sprintf-js": "~1.0.2" } }, "sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg=="],
 

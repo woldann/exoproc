@@ -24,6 +24,7 @@ export default {
       [
         'xffi',
         'accessors',
+        'hooks',
         'winapi',
         'win32-abi',
         'capstone',

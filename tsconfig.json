@@ -38,6 +38,7 @@
       "bun-thunks/machine-code": ["./packages/thunks/src/machine-code.ts"],
       "bun-xffi": ["./packages/xffi/src/index.ts"],
       "exoproc-accessors": ["./packages/accessors/src/index.ts"],
+      "exoproc-hooks": ["./packages/hooks/src/index.ts"],
       "exoproc-dummy": ["./packages/dummy/src/index.ts"],
       "bun-capstone": ["./packages/capstone/core/src/index.ts"],
       "bun-capstone-abi": ["./packages/capstone/abi/src/index.ts"],
@@ -92,6 +93,9 @@
     },
     {
       "path": "./packages/accessors"
+    },
+    {
+      "path": "./packages/hooks"
     },
     {
       "path": "./packages/minhook"

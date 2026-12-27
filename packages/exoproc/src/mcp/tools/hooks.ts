@@ -1,10 +1,10 @@
 import { MinHook, type MinHookInstance } from 'bun-minhook';
+import { AccessorLockedError } from 'exoproc-accessors';
 import {
-  AccessorLockedError,
   asDetourHookManager,
   asInterceptHookManager,
   type DetourInterceptHook,
-} from 'exoproc-accessors';
+} from 'exoproc-hooks';
 import type * as Native from 'bun-winapi';
 import {
   createCFunction,
