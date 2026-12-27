@@ -20,11 +20,11 @@ description: >-
 
 # Exoproc MCP Server Guide
 
-Exoproc is a single-binary Bun AOT MCP host exposing **20 core native Windows x64 reverse engineering tools**, plus additional tools and skills registered dynamically by installed plugins (\`exoproc plugin\`).
+Exoproc is a single-binary Bun AOT MCP host exposing **21 core native Windows x64 reverse engineering tools**, plus additional tools and skills registered dynamically by installed plugins (\`exoproc plugin\`).
 
 > **Important Rule for AI Agents:** When asked to interact with a live Windows process (or a domain exposed by an installed plugin), **use the Exoproc MCP tools directly**. Do not browse the Exoproc repository unless asked to modify Exoproc itself.
 
-## Core Native Windows x64 RE Workflow (20 Tools)
+## Core Native Windows x64 RE Workflow (21 Tools)
 1. \`list_processes\` / \`list_windows\` — find target PID.
 2. \`open_accessor({ pid })\` — open the single active session.
 3. Use \`execute_code\`, \`execute_local_code\`, \`read_memory\`, \`write_memory\`, \`scan_pattern\`, \`allocate_memory\`, \`hook_install\`, \`hook_remove\`, \`hook_events\`, \`list_hooks\`, \`call\`, \`compile_c\`, \`compile_shellcode\`, \`disassemble\`, \`take_screenshot\`.

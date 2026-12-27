@@ -42,7 +42,7 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
   - `spawn_process` — launch an executable and return its `pid`.
   - `execute_command` — run a shell command and capture stdout, stderr, exit code.
 - **Session Lifecycle**
-  - `open_accessor({ pid, sharedMemory?, savePath? })` — attach to a target process via `nthread` hijacking.
+  - `open_accessor({ pid, sharedMemory?, savePath? })` — attach to a target process via `nthread` hijacking. While open, the hijacked thread (often the target UI thread) is parked at a spin stub, so external synchronous `SendMessageW` calls to that window block until `close_accessor` (use `execute_code` or async `PostMessageW` while attached).
   - `close_accessor({ session? })` — restore target thread execution & hooks and remove the session file.
 - **Memory**
   - `read_memory({ address, size, session? })` — returns hex bytes, ASCII, `uint32`, and `uint64` (`address` in hex, e.g. `"0x7ff7a1230000"`).
@@ -52,7 +52,7 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
 - **Function Hooks (Native Detour & JS Intercept/Trace)**
   - `hook_install({ targetAddress, handler?, engine?, args?, returns?, maxEvents?, session? })` — unified hook installer (`engine` defaults to `"minhook"`). Mode is auto-detected from `handler`:
     - Hex address (`"0x..."`), `"module!Export"`, or bare Win32 symbol → direct native detour (zero pipe overhead).
-    - JS async body (with `{ args, tid, hookId, memory, callOriginal }`) → live JS intercept over shared `bun-thunks` NamedPipe (64 B stub per additional hook).
+    - JS async body (with `{ args, tid, hookId, memory, callOriginal }`) → live JS intercept over shared `bun-thunks` NamedPipe (64 B stub per additional hook). **`args[]` and `await callOriginal(...args)` are `BigInt` values** (use `orig + 1000n` or `Number(orig) + 1000`).
     - Omitted → passive `trace` mode (logs hits to ring buffer & calls original).
     - Target accepts hex addresses, bare Win32 names (`"SendMessageA"`), or `"module!Export"`; `win32-abi` auto-infers both `args`/`returns` and the owning DLL (even if mis-qualified like `"kernel32!SendMessageA"`).
   - `hook_events({ targetAddress?, hookId?, limit?, clear? })` — read recent hits captured by active JS/trace hooks.
@@ -60,8 +60,8 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
   - `list_hooks` — list all active hooks with `kind`, `engine`, `trampoline`, and `hitCount`.
 - **Thread Hijacking & Win32 Scripting**
   - `call({ address?, moduleName?, functionName?, args?, argTypes?, returnType?, threadId?, session? })` — call a target function through the active accessor (e.g. on a hijacked thread, no `CreateRemoteThread`). Accepts `"kernel32.dll!GetCurrentProcessId"` or separate `moduleName`/`functionName`.
-  - `execute_code({ code, unicode?, timeoutMs?, session? })` — execute JavaScript/TypeScript (AsyncFunction — use `BigInt(0x...)` instead of C casts) in the active session. Preloaded globals: Win32 `#define`s, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 APIs, `PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`, `pumpMessages`, and `memory`.
-  - `execute_local_code({ code, unicode?, timeoutMs? })` — same Win32 environment locally without opening a session.
+  - `execute_code({ code, unicode?, timeoutMs?, session? })` — execute JavaScript/TypeScript (AsyncFunction — use `BigInt(0x...)` instead of C casts) in the active session. Remote Win32 and memory calls are **async** (use `await`, e.g. `await SendMessageW(...)`). Preloaded globals: Win32 `#define`s, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 APIs, `PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`, `pumpMessages`, and `memory`.
+  - `execute_local_code({ code, unicode?, timeoutMs? })` — same Win32 environment locally via `concreteWorkerLocalAccessor` (native calls run asynchronously on a dedicated OS worker thread — use `await`, e.g. `await Sleep(100)`). Avoid synchronous `SendMessageW` to a parked target UI window while a session is open (use `execute_code` or `PostMessageW`).
 - **C-to-Shellcode JIT & Disassembly**
   - `compile_c` / `compile_shellcode({ code, returns?, args?, preamble?, disassemble?, baseAddress?, entry?, inject?, session? })` — compile C to x86_64 machine code via TinyCC with automatic Win32 symbol resolution and Capstone disassembly (`disassemble: true` by default). Set `inject: true` to allocate and write directly into the active session in one step.
   - `disassemble({ bytesHex, address? })` — parameter is `bytesHex` (not `hex` or `bytes`). Default `address` is `"0x1000"`. Returns `{ address, mnemonic, opStr, bytes }` per instruction.
