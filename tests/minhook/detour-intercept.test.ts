@@ -1,9 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { MinHook } from 'bun-minhook';
-import { getThunkRegistry } from 'bun-thunks';
-import { createAccessor, DetourInterceptManager } from 'exoproc-accessors';
-import { cmachinecode, createCFunction } from 'bun-xffi';
-import { getGlobalDummyProcess } from 'exoproc-dummy';
+import { getThunkRegistry, installCallThunk } from 'bun-thunks';
+import {
+  createAccessor,
+  DetourInterceptManager,
+  InterceptDetourManager,
+} from 'exoproc-accessors';
+import {
+  cmachinecode,
+  createCFunction,
+  RemoteCallableMemoryAccessor,
+  resolveAddress,
+} from 'bun-xffi';
+import { DummyProcess, getGlobalDummyProcess } from 'exoproc-dummy';
 
 describe('DetourInterceptManager (nhook-style JS hooks over MinHook + bun-thunks NamedPipe)', () => {
   const proc = getGlobalDummyProcess();
@@ -121,4 +130,93 @@ describe('DetourInterceptManager (nhook-style JS hooks over MinHook + bun-thunks
       await mem.deinit().catch(() => {});
     }
   });
+
+  test('InterceptDetourManager wraps any InterceptHookManager back into a DetourHook API (round-trip with C detour)', async () => {
+    const targetProc = new DummyProcess();
+    const mem = await createAccessor(targetProc.pid, {
+      hostOptions: { timeoutMs: 20000 },
+    });
+    // Use RemoteCallableMemoryAccessor + bun-thunks packed call dispatcher so
+    // arbitrary multi-arg C detours run on a separate thread (no deadlock with
+    // the parked hit thread and no 1-arg CreateRemoteThread limitation).
+    const rawCaller = new RemoteCallableMemoryAccessor(targetProc.pid);
+    const callDisp = await installCallThunk(mem, {
+      mode: 'packed',
+      signature: { returns: 'i32', args: ['i32', 'i32'] },
+    });
+    const caller = {
+      async call(fn: any, ...args: any[]) {
+        // Allocate packed payload via rawCaller (NOT mem, whose thread is parked inside the hook!)
+        const buf = Buffer.alloc(24 + 32);
+        buf.writeBigUInt64LE(BigInt.asUintN(64, BigInt(fn.ptr)), 0);
+        buf.writeBigUInt64LE(BigInt(args.length), 8);
+        const addr = BigInt(
+          resolveAddress(await rawCaller.alloc(buf.length, null, 0x04)),
+        );
+        buf.writeBigUInt64LE(addr + 24n, 16);
+        for (let i = 0; i < args.length; i++) {
+          buf.writeBigUInt64LE(BigInt.asUintN(64, BigInt(args[i])), 24 + i * 8);
+        }
+        await rawCaller.write(addr, buf);
+        try {
+          const entry = createCFunction(
+            callDisp.address,
+            ['i32', ['ptr']],
+            () => {
+              throw new Error('remote only');
+            },
+            'packed_detour_call',
+          );
+          return await rawCaller.call(entry, addr);
+        } finally {
+          await rawCaller.free(addr, 0, 0x8000);
+        }
+      },
+    } as any;
+
+    const interceptMgr = new DetourInterceptManager(
+      new MinHook(targetProc.pid),
+    );
+    const detourMgr = new InterceptDetourManager(interceptMgr, {
+      callAccessor: caller,
+    });
+
+    try {
+      const targetSc = cmachinecode({
+        source: `return arg0 + arg1;`,
+        args: ['i32', 'i32'],
+        returns: 'i32',
+      });
+      const detourSc = cmachinecode({
+        source: `return arg0 * 100 + arg1;`,
+        args: ['i32', 'i32'],
+        returns: 'i32',
+      });
+
+      const targetAddr = BigInt(await mem.machineCode(targetSc));
+      const targetFn = createCFunction(
+        targetAddr,
+        ['i32', ['i32', 'i32']],
+        () => {
+          throw new Error('remote only');
+        },
+        'sum_target',
+      );
+
+      expect(Number(await mem.call(targetFn, 3, 4))).toBe(7);
+
+      const hook = await detourMgr.create(mem, targetFn);
+      await hook.enable(detourSc);
+
+      expect(Number(await mem.call(targetFn, 3, 4))).toBe(304);
+
+      await hook.disable();
+      expect(Number(await mem.call(targetFn, 3, 4))).toBe(7);
+    } finally {
+      await detourMgr.close().catch(() => {});
+      await callDisp.handle.release().catch(() => {});
+      await mem.deinit().catch(() => {});
+      await targetProc.stop().catch(() => {});
+    }
+  }, 20000);
 });

@@ -27,6 +27,7 @@ import {
 } from 'exoproc-ipc';
 
 const TLS_OUT_OF_INDEXES = 0xffffffff;
+let nextManagerSeq = 1;
 
 export interface DetourInterceptOptions {
   /**
@@ -132,7 +133,7 @@ export class DetourInterceptManager<
   private readonly sockets = new Set<net.Socket>();
   private readonly activeHitsBySocket = new Map<
     net.Socket,
-    DetourInterceptHit<TInner>
+    DetourInterceptHit<TInner>[]
   >();
   private readonly hitQueue: DetourInterceptHit<TInner>[] = [];
   private readonly waiters: Array<{
@@ -154,7 +155,8 @@ export class DetourInterceptManager<
     super(inner.pid);
     this.inner = inner;
     const resolved = resolvePipeEndpoint(
-      options.pipeName ?? `exoproc_hooks_${inner.pid}_${process.pid}`,
+      options.pipeName ??
+        `exoproc_hooks_${inner.pid}_${process.pid}_${nextManagerSeq++}`,
     );
     this.pipePath = resolved.pipePath;
   }
@@ -339,7 +341,12 @@ export class DetourInterceptManager<
       );
     }
     hit._resumed = true;
-    this.activeHitsBySocket.delete(hit._socket);
+    const stack = this.activeHitsBySocket.get(hit._socket);
+    if (stack) {
+      const idx = stack.lastIndexOf(hit);
+      if (idx !== -1) stack.splice(idx, 1);
+      if (stack.length === 0) this.activeHitsBySocket.delete(hit._socket);
+    }
 
     const payload = Buffer.alloc(HOOK_RESUME_SIZE);
     payload.writeUInt8(HOOK_ACTION.RESUME, 0);
@@ -449,13 +456,15 @@ export class DetourInterceptManager<
 
     const cleanup = () => {
       this.sockets.delete(socket);
-      const active = this.activeHitsBySocket.get(socket);
-      if (active) {
+      const stack = this.activeHitsBySocket.get(socket);
+      if (stack) {
         this.activeHitsBySocket.delete(socket);
-        if (active._pendingOrig) {
-          const pending = active._pendingOrig;
-          active._pendingOrig = undefined;
-          pending.reject(new Error('Hook pipe disconnected'));
+        for (const active of stack) {
+          if (active._pendingOrig) {
+            const pending = active._pendingOrig;
+            active._pendingOrig = undefined;
+            pending.reject(new Error('Hook pipe disconnected'));
+          }
         }
       }
     };
@@ -490,14 +499,20 @@ export class DetourInterceptManager<
         _socket: socket,
         _resumed: false,
       };
-      this.activeHitsBySocket.set(socket, hit);
+      let stack = this.activeHitsBySocket.get(socket);
+      if (!stack) {
+        stack = [];
+        this.activeHitsBySocket.set(socket, stack);
+      }
+      stack.push(hit);
       this.hitQueue.push(hit);
       this.notifyWaiters();
       return;
     }
 
     if (subType === HOOK_SUBTYPE.ORIG_RESULT && payload.length >= 24) {
-      const active = this.activeHitsBySocket.get(socket);
+      const stack = this.activeHitsBySocket.get(socket);
+      const active = stack ? stack[stack.length - 1] : undefined;
       if (active?._pendingOrig) {
         const pending = active._pendingOrig;
         active._pendingOrig = undefined;
