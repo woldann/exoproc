@@ -72,7 +72,10 @@ export class NThread extends InittableMiddlewareAccessor {
 
   public stubs: Partial<ThreadStubs> = {};
   public debug = false;
-  private _stackArgStubs = new Map<number, bigint>();
+  private _stackArgStubs = new Map<
+    number,
+    { address: bigint; key: string; owned: boolean }
+  >();
 
   constructor(
     backend: ISyncCallableMemoryAccessor | number,
@@ -442,9 +445,11 @@ export class NThread extends InittableMiddlewareAccessor {
   }
 
   protected override async onDeinit(): Promise<void> {
-    for (const [, addr] of this._stackArgStubs) {
+    for (const [, entry] of this._stackArgStubs) {
+      if (!entry.owned) continue;
+      globalAddressAccess.revoke(entry.key, entry.address, this.processId);
       try {
-        await this.free(addr);
+        await this.free(entry.address);
       } catch {
         /* ignore */
       }
@@ -457,9 +462,11 @@ export class NThread extends InittableMiddlewareAccessor {
   }
 
   protected override onDeinitSync(): void {
-    for (const [, addr] of this._stackArgStubs) {
+    for (const [, entry] of this._stackArgStubs) {
+      if (!entry.owned) continue;
+      globalAddressAccess.revoke(entry.key, entry.address, this.processId);
       try {
-        this.freeSync(addr);
+        this.freeSync(entry.address);
       } catch {
         /* ignore */
       }
@@ -530,11 +537,13 @@ export class NThread extends InittableMiddlewareAccessor {
   // ── Remote call dispatch ────────────────────────────────────────────────
 
   private async ensureStackArgStub(nStack: number): Promise<bigint> {
-    let stubAddr = this._stackArgStubs.get(nStack);
-    if (stubAddr) return stubAddr;
+    const cached = this._stackArgStubs.get(nStack);
+    if (cached) return cached.address;
 
     const thunk = getStackArgThunk(nStack);
     const shared = globalAddressAccess.find(thunk.key, this.processId);
+    let stubAddr: bigint;
+    let owned = false;
     if (shared) {
       stubAddr = shared.address;
     } else {
@@ -547,17 +556,24 @@ export class NThread extends InittableMiddlewareAccessor {
       await this.write(allocAddr, code);
       stubAddr = BigInt(resolveAddress(allocAddr));
       globalAddressAccess.grant(thunk.key, stubAddr, this.processId);
+      owned = true;
     }
-    this._stackArgStubs.set(nStack, stubAddr);
+    this._stackArgStubs.set(nStack, {
+      address: stubAddr,
+      key: thunk.key,
+      owned,
+    });
     return stubAddr;
   }
 
   private ensureStackArgStubSync(nStack: number): bigint {
-    let stubAddr = this._stackArgStubs.get(nStack);
-    if (stubAddr) return stubAddr;
+    const cached = this._stackArgStubs.get(nStack);
+    if (cached) return cached.address;
 
     const thunk = getStackArgThunk(nStack);
     const shared = globalAddressAccess.find(thunk.key, this.processId);
+    let stubAddr: bigint;
+    let owned = false;
     if (shared) {
       stubAddr = shared.address;
     } else {
@@ -570,8 +586,13 @@ export class NThread extends InittableMiddlewareAccessor {
       this.writeSync(allocAddr, code);
       stubAddr = BigInt(resolveAddress(allocAddr));
       globalAddressAccess.grant(thunk.key, stubAddr, this.processId);
+      owned = true;
     }
-    this._stackArgStubs.set(nStack, stubAddr);
+    this._stackArgStubs.set(nStack, {
+      address: stubAddr,
+      key: thunk.key,
+      owned,
+    });
     return stubAddr;
   }
 
