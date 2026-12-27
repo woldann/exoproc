@@ -1,6 +1,6 @@
 # Exoproc
 
-Native Windows x64 reverse engineering toolkit & AI MCP server (`exoproc.exe` AOT binary, 20 core MCP tools).
+Native Windows x64 reverse engineering toolkit & AI MCP server (`exoproc.exe` AOT binary, 21 core MCP tools).
 
 See the main repository README: <https://github.com/woldann/exoproc#readme>
 

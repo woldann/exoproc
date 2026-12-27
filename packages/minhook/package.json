@@ -1,6 +1,6 @@
 {
   "name": "bun-minhook",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "MinHook-style trampoline/detour function hooking for Bun. Unlike nhook (no allocation, 2-byte inline patch), this builds a real relocated trampoline and installs a 5-byte JMP detour, with the detour itself supplied as caller-provided machineCode for cross-process use.",
   "main": "./dist/index.js",
   "exports": {
@@ -48,9 +48,9 @@
   },
   "dependencies": {
     "bun-capstone": "^0.7.1",
-    "bun-thunks": "^0.1.0",
-    "bun-winapi": "^0.8.0",
-    "bun-xffi": "^0.8.0",
-    "exoproc-utils": "^0.8.0"
+    "bun-thunks": "^0.1.1",
+    "bun-winapi": "^0.8.1",
+    "bun-xffi": "^0.8.1",
+    "exoproc-utils": "^0.8.1"
   }
 }

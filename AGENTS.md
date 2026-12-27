@@ -10,7 +10,7 @@ It connects AI coding agents (Claude Code, Cursor, Windsurf, Claude Desktop, Ant
 
 **Current primary deliverables:**
 
-1. **Unified CLI & MCP Server (`packages/exoproc`)**: Single Bun 1.5.0 native AOT binary (`exoproc.exe`) bundling the 20-tool core stdio MCP server (`src/mcp/`), interactive setup (`exoproc setup` with automatic plugin `SKILL.md` syncing), diagnostics (`exoproc doctor`), and dynamic plugin management (`exoproc plugin catalog|search|info|init|install|update|uninstall|add|doctor`).
+1. **Unified CLI & MCP Server (`packages/exoproc`)**: Single Bun 1.5.0 native AOT binary (`exoproc.exe`) bundling the 21-tool core stdio MCP server (`src/mcp/`), interactive setup (`exoproc setup` with automatic plugin `SKILL.md` syncing), diagnostics (`exoproc doctor`), and dynamic plugin management (`exoproc plugin catalog|search|info|init|install|update|uninstall|add|doctor`).
 2. **Plugin SDK (`packages/plugin-sdk`)**: Dependency-ordered (`requires`) plugin host with typed `ctx.requirePlugin()` & host service injection (`ctx.getService('exoproc.core')`), `giget` / SHA-256-verified `.tar.gz` / local path installer (zero npm / `bun add` needed for end users), remote marketplace catalog support, and `scaffoldPlugin()`.
 3. **Core Systems Stack (`xffi`, `winapi`, `nthread`, `minhook`)**: Foundational memory accessors, thread redirection without `CreateRemoteThread`, and trampoline generation with far-detour relays.
 
@@ -38,7 +38,7 @@ bun test                                           # all tests
 bun test tests/exoproc/mcp.test.ts                 # MCP tests
 bun test tests/exoproc/cli.test.ts                 # CLI tests
 
-# Type checking (all 15 packages & test suites)
+# Type checking (all 17 packages & test suites)
 bun run typecheck   # bun check && bun check -p tests/tsconfig.json
 
 # Lint / format
@@ -74,15 +74,19 @@ bun-minhook           (function redirection: 5-byte JMP + trampoline/detour; nee
   ^
 bun-nshm              (Win32 shared memory transport & de-elevated process spawning)
   ^
-exoproc-accessors     (composite accessors: memcmp-read, memset-write, process-cache)
+exoproc-asm           (x64 assembler & stub emitter)
+  ^
+bun-thunks            (deduplicated x64 thunk registry, gadget reuse, call/hook pipe bridges)
   ^
 exoproc-ipc           (Named Pipe & Unix socket IPC helpers)
   ^
-exoproc-asm           (x64 assembler & stub emitter)
+exoproc-accessors     (composite host/middleware stacks, indirect call redirectors, pipe loops, lockable)
+  ^
+exoproc-hooks         (DetourInterceptManager, InterceptDetourManager, hook capability adapters)
   ^
 exoproc-plugin-sdk    (plugin host, dependency ordering, giget/tarball installer, scaffolding)
   ^
-exoproc               (Unified CLI, AOT binary, & 20-tool stdio MCP server under src/mcp/)
+exoproc               (Unified CLI, AOT binary, & 21-tool stdio MCP server under src/mcp/)
 ```
 
 ### xffi
@@ -91,13 +95,13 @@ The foundational layer. Key concepts:
 
 - **`ffi` / `sizeof` / `alignmentof` / `compileStruct`** (`ffi.ts`) — C-ABI type system for Win64. `sizeof` and `alignmentof` understand primitive aliases (`HANDLE`, `DWORD`, etc.), arrays, nested structs, and unions.
 - **`IMemoryAccessor` / `ISyncMemoryAccessor`** (`iaccessor.ts`) — interfaces all accessors implement. Methods: `read`, `write`, `alloc`, `allocNear`, `free`, `protect`, `query`, `scan`, `call`, `machineCode` (+ their `*Sync` twins). `accessor.machineCode(sc)` injects a `CMachineCode` and returns its remote address.
-- **`AbstractMemoryAccessor`** (`accessor.ts`) — base class providing helper scalar R/W, debug wrapping, and scan utilities. Subclass this for custom accessors.
-- **`MiddlewareAccessor` / `InittableMiddlewareAccessor`** (`middleware-accessor.ts`) — wraps another accessor; `InittableMiddlewareAccessor` adds lazy async `init()`/`deinit()` lifecycle. **Every** memory op (`read`, `write`, `alloc`, `free`, `protect`, `query`, `call`, **and `machineCode`**) is guarded by `!isInitializing → await this.init()` — each has an `XAfterInit` twin that forwards to the backend. (`machineCode` was historically missing this guard, so a `machineCode()`-first call routed down the chain before init: the backend wasn't hijacked/ready yet and `MsvcrtDependentMiddlewareAccessor.onInit`'s msvcrt check spuriously failed. Any new op MUST have the same guard.) `initNext()` skips backends that are already initializing (`!next.isInitializing` guard) to prevent deadlocks when `root.*` is called from within `onInit()`.
-- **`allocNear` / `allocNearSync`** (`iaccessor.ts` + `accessor.ts`, pure helpers in `near-alloc.ts`) — accessor **method** (not a standalone fn) that finds/commits free memory within ±~2GB of a target address (for a 5-byte rel32 JMP), by walking `query()` results outward and honoring 64KB allocation granularity. The generic impl on `AbstractMemoryAccessor` uses `this.query()`/`this.alloc()`, so it composes cross-process for free through `CallRedirectorAccessor` (which overrides those). `CallRedirectorAccessor` also has an explicit **region-aware** `allocNear` override (jumps by `RegionSize` instead of naive 64KB steps) since each probe there is an expensive remote `call`.
-- **`HostAccessor`** (`host-accessor.ts`) — orchestrating root accessor; initializes all `InittableMiddlewareAccessor` instances in the backend chain via `initNext()`.
-- **`BootstrapHostAccessor`** (`middleware-accessor.ts`) — solves circular init dependencies. Starts with `target = this` (routes directly through its own backend, bypassing any middleware above), then after `initNext()` switches `target = root`. Required as root for any `InittableMiddlewareAccessor` (e.g. `CallRedirectorAccessor`) whose `onInit` needs `this.root.*` before the full chain above it is wired up.
-- **`CallRedirectorAccessor`** (`middleware-accessor.ts`) — redirects `alloc/free/protect/query` to run inside the target process via `this.root.call(VirtualAlloc/VirtualFree/VirtualProtect/VirtualQuery)`.
-- **`IndirectCallRedirectorAccessor`** (`middleware-accessor.ts`) — extends `CallRedirectorAccessor`; for `READWRITE` allocations without a specific address uses `MsvcrtImpl.malloc`/`MsvcrtImpl.free` instead of `VirtualAlloc`. Tracks malloc blocks locally to intercept `free`/`protect`/`query` on them.
+- **`AbstractMemoryAccessor`** (`accessor/abstract.ts`) — base class providing helper scalar R/W, debug wrapping, and scan utilities. Subclass this for custom accessors.
+- **`MiddlewareAccessor` / `InittableMiddlewareAccessor`** (`middleware/base.ts`, `middleware/inittable.ts`) — wraps another accessor; `InittableMiddlewareAccessor` adds lazy async `init()`/`deinit()` lifecycle. **Every** memory op (`read`, `write`, `alloc`, `free`, `protect`, `query`, `call`, **and `machineCode`**) is guarded by `!isInitializing → await this.init()` — each has an `XAfterInit` twin that forwards to the backend. (`machineCode` was historically missing this guard, so a `machineCode()`-first call routed down the chain before init: the backend wasn't hijacked/ready yet and `MsvcrtDependentMiddlewareAccessor.onInit`'s msvcrt check spuriously failed. Any new op MUST have the same guard.) `initNext()` skips backends that are already initializing (`!next.isInitializing` guard) to prevent deadlocks when `root.*` is called from within `onInit()`.
+- **`allocNear` / `allocNearSync`** (`iaccessor.ts` + `accessor/abstract.ts`, pure helpers in `near-alloc.ts`) — accessor **method** (not a standalone fn) that finds/commits free memory within ±~2GB of a target address (for a 5-byte rel32 JMP), by walking `query()` results outward and honoring 64KB allocation granularity. The generic impl on `AbstractMemoryAccessor` uses `this.query()`/`this.alloc()`, so it composes cross-process for free through `CallRedirectorAccessor` (which overrides those). `CallRedirectorAccessor` also has an explicit **region-aware** `allocNear` override (jumps by `RegionSize` instead of naive 64KB steps) since each probe there is an expensive remote `call`.
+- **`HostAccessor`** (`middleware/host.ts`) — orchestrating root accessor; initializes all `InittableMiddlewareAccessor` instances in the backend chain via `initNext()`.
+- **`BootstrapHostAccessor`** (`exoproc-accessors/src/middleware/host-accessors.ts`) — solves circular init dependencies. Starts with `target = this` (routes directly through its own backend, bypassing any middleware above), then after `initNext()` switches `target = root`. Required as root for any `InittableMiddlewareAccessor` (e.g. `CallRedirectorAccessor`) whose `onInit` needs `this.root.*` before the full chain above it is wired up.
+- **`CallRedirectorAccessor`** (`exoproc-accessors/src/middleware/call-redirector.ts`) — redirects `alloc/free/protect/query` to run inside the target process via `this.root.call(VirtualAlloc/VirtualFree/VirtualProtect/VirtualQuery)`.
+- **`IndirectCallRedirectorAccessor`** (`exoproc-accessors/src/middleware/call-redirector.ts`) — extends `CallRedirectorAccessor`; for `READWRITE` allocations without a specific address uses `MsvcrtImpl.malloc`/`MsvcrtImpl.free` instead of `VirtualAlloc`. Tracks malloc blocks locally to intercept `free`/`protect`/`query` on them.
 - **`waitAsync(handle, timeoutMs)`** (`waiter.ts`) — non-blocking wait for a HANDLE to signal: polls `WaitForSingleObject(handle, 0)` in a loop with a backoff ramp (a few zero-delay instant checks, then 1ms up to a 10ms cap), yielding to the event loop via `setTimeout` between checks. No separate thread/Worker — every check is a real OS query, never a blocking wait, so the JS event loop is never wedged. Replaces the old `callAsync`/`QueueUserWorkItem`-based async call mechanism (`CFunction.callAsync`), which is gone entirely — it required JIT-compiled thread-pool-proc code and a threadsafe `JSCallback`, and hung indefinitely on real Windows because `QueueUserWorkItem`'s worker threads are native NT thread-pool threads Bun has no knowledge of (threadsafe callbacks are only reliable from a Bun `Worker`, per Bun's own docs). `waitAsync` sidesteps the whole problem by never leaving the calling thread.
 - **`RemoteCallableMemoryAccessor`** (`callable-accessor.ts`) — creates a remote thread via `CreateRemoteThread` for each call. `call()` awaits `waitAsync()` on the thread handle so the event loop can process I/O while waiting instead of blocking.
 - **`Stub` / `registerStub`** (`stub.ts`) — locates existing byte patterns (e.g. `C3` ret, `EB FE` sleep) in system DLLs. Stubs are shared across all processes at identical addresses, so they require no remote allocation. `shouldCloneForAccessor()` returns `false` for stubs. Internally built on `createMachineCode` so they are directly callable via a local accessor.
@@ -105,7 +109,7 @@ The foundational layer. Key concepts:
 - **`CMachineCode` / `cmachinecode()`** (`cmachinecode.ts`) — user-supplied machineCode that _does_ require remote allocation. `shouldCloneForAccessor()` returns `true`. `cloneForAddress(addr)` returns a `CMachineCode` already at a remote address (`shouldCloneForAccessor() = false`).
 - **`cimport`** (`cimport.ts`) — wraps Win32 symbols with `BunCFunction` bindings directly (no intermediate C `_wrapper` functions). `createCFunction(..., undefined)` creates the `BunCFunction`; dummy symbols get a throwing callable.
 - **`CJit` / `cjitopen`** (`cjit.ts`) — JIT-compiles C snippets to a shared library at runtime using `bun:ffi` `cc()`. On import, `index.ts` registers default Win32 libraries (kernel32, ntdll, msvcrt, user32, gdi32, psapi) and common structs/defines into `cjitDefaults`.
-- **`struct` / `union` / `Struct`** (`struct.ts`) — TypeScript class-based struct definitions with auto-computed offsets.
+- **`struct` / `union` / `Struct`** (`struct/index.ts`) — TypeScript class-based struct definitions with auto-computed offsets.
 - **`win/`** — Pre-built `CImportLibrary` definitions for kernel32, ntdll, msvcrt, user32, gdi32, psapi, plus Win32 struct/define constants.
 
 #### Middleware chain composition pattern

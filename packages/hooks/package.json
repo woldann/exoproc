@@ -1,6 +1,6 @@
 {
   "name": "exoproc-hooks",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cross-process hook bridges and adapters (DetourInterceptManager, InterceptDetourManager, hook capability helpers) for bun-winapi hook engines.",
   "main": "./dist/index.js",
   "exports": {
@@ -50,10 +50,10 @@
     "@types/bun": "latest"
   },
   "dependencies": {
-    "bun-thunks": "^0.1.0",
-    "bun-winapi": "^0.8.0",
-    "bun-xffi": "^0.8.0",
-    "exoproc-accessors": "^0.8.0",
-    "exoproc-ipc": "^0.8.0"
+    "bun-thunks": "^0.1.1",
+    "bun-winapi": "^0.8.1",
+    "bun-xffi": "^0.8.1",
+    "exoproc-accessors": "^0.8.1",
+    "exoproc-ipc": "^0.8.1"
   }
 }

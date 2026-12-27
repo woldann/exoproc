@@ -4,14 +4,14 @@
 
 ### Native Windows x64 Reverse Engineering & AI MCP Toolkit
 
-**One standalone executable (`exoproc.exe`) that connects AI agents directly to live Windows x64 processes — memory R/W, pattern scanning, MinHook detours, thread hijacking (`nthread`), TinyCC JIT, Capstone disassembly, and screenshots.**
+**One standalone executable (`exoproc.exe`) that connects AI agents directly to live Windows x64 processes — memory R/W, pattern scanning, MinHook detours & live JS hooks, thread hijacking (`nthread`), NamedPipe call loops (`bun-thunks`), TinyCC JIT, Capstone disassembly, and screenshots.**
 
 [![Bun](https://img.shields.io/badge/runtime-Bun_1.5.0+-fbf0df?style=flat-square&logo=bun&logoColor=14151a)](https://bun.sh)
-[![MCP](https://img.shields.io/badge/MCP-20_core_tools-5c4ee5?style=flat-square)](server.json)
+[![MCP](https://img.shields.io/badge/MCP-21_core_tools-5c4ee5?style=flat-square)](server.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/target-Windows_x64-0078d6?style=flat-square&logo=windows&logoColor=white)](#requirements)
 
-[Quick start](#quick-start) · [Tools](#mcp-tools) · [CLI](#cli) · [Agents](#supported-ai-agents)
+[Quick start](#quick-start) · [Tools](#mcp-tools) · [Packages](#packages) · [CLI](#cli) · [Agents](#supported-ai-agents)
 
 </div>
 
@@ -60,6 +60,29 @@ This detects your installed AI agents, registers Exoproc's MCP server, and confi
 | **Execution**    | `call`, `execute_code`, `execute_local_code`                     |
 | **JIT & Disasm** | `compile_c`, `compile_shellcode`, `disassemble`                  |
 | **Desktop**      | `list_windows`, `take_screenshot`                                |
+
+---
+
+## Packages
+
+Exoproc is a modular toolkit — use any package standalone without `exoproc` CLI/MCP or `exoproc-plugin-sdk`:
+
+| Package              | Description                                                                       |
+| :------------------- | :-------------------------------------------------------------------------------- |
+| `bun-xffi`           | C-ABI type system, memory accessors, structs/unions, `cimport`, and TinyCC JIT    |
+| `bun-winapi`         | Process, module, thread, handle, snapshot APIs, and abstract hook base classes    |
+| `bun-nthread`        | x64 thread redirection without `CreateRemoteThread` (async/sync, hibernation)     |
+| `bun-thunks`         | Deduplicated x64 thunk registry, gadget reuse, and NamedPipe call/hook bridges    |
+| `bun-minhook`        | 5-byte relative `jmp` + relocated trampoline/detour engine with far-detour relays |
+| `exoproc-accessors`  | Composite host/middleware stacks, indirect call redirectors, pipe loops, lockable |
+| `exoproc-hooks`      | `DetourInterceptManager`, `InterceptDetourManager`, and hook capability adapters  |
+| `exoproc-ipc`        | Framed NamedPipe & Unix socket IPC server/client                                  |
+| `bun-capstone`       | Capstone 4.0.2 x86_64 disassembler bindings (`bun-capstone-abi`)                  |
+| `bun-nshm`           | Win32 shared memory transport & de-elevated process spawning                      |
+| `exoproc-asm`        | Minimal x64 assembler & stub emitter                                              |
+| `exoproc-utils`      | Central OS cache, verified deps downloader, and module-scoped address access map  |
+| `exoproc-plugin-sdk` | Dependency-ordered plugin host, installer, and scaffolding                        |
+| `exoproc`            | Standalone CLI, AOT binary (`exoproc.exe`), and 21-tool stdio MCP server          |
 
 ---
 

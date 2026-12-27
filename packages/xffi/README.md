@@ -7,8 +7,8 @@ The core FFI and native systems programming foundation of the
 C-ABI type system, memory accessor abstractions, a runtime **TinyCC** JIT, and
 struct/union layout calculations — all backed by real memory, local or remote.
 
-Everything else in Exoproc (`bun-winapi`, `bun-nthread`, `bun-nhook`,
-`bun-minhook`) is built on top of this package.
+Everything else in Exoproc (`bun-winapi`, `bun-nthread`, `bun-thunks`,
+`bun-minhook`, `exoproc-accessors`, `exoproc-hooks`) is built on top of this package.
 
 ## Installation
 
@@ -18,7 +18,7 @@ bun add bun-xffi
 
 ## Requirements
 
-- Bun ≥ 1.0
+- Bun ≥ 1.5.0
 - Windows x64 — or Linux with Wine for development
 
 ## Quick Start
@@ -119,13 +119,16 @@ console.log(Kernel32.symbols.GetCurrentThreadId());
 
 ## Part of the Exoproc toolkit
 
-| Package        | Description                                                        |
-| -------------- | ------------------------------------------------------------------ |
-| `bun-xffi`     | **You are here** — FFI foundation: accessors, structs, JIT         |
-| `bun-winapi`   | Ergonomic process / memory / thread / module / snapshot APIs       |
-| `bun-nthread`  | x64 thread redirection — remote calls without `CreateRemoteThread` |
-| `bun-minhook`  | Real 5-byte `jmp` + trampoline/detour hooking                      |
-| `bun-capstone` | Capstone disassembler bindings                                     |
+| Package             | Description                                                         |
+| ------------------- | ------------------------------------------------------------------- |
+| `bun-xffi`          | **You are here** — FFI foundation: accessors, structs, JIT          |
+| `bun-winapi`        | Ergonomic process / memory / thread / module / snapshot APIs        |
+| `bun-nthread`       | x64 thread redirection — remote calls without `CreateRemoteThread`  |
+| `bun-thunks`        | Deduplicated x64 thunk registry & NamedPipe call/hook bridges       |
+| `bun-minhook`       | Real 5-byte `jmp` + trampoline/detour hooking                       |
+| `exoproc-accessors` | Composite host/middleware stacks & lockable pipe-call accessors     |
+| `exoproc-hooks`     | Hook bridges & adapters (`DetourInterceptManager` / `hook-adapter`) |
+| `bun-capstone`      | Capstone disassembler bindings                                      |
 
 See the [main repository](https://github.com/woldann/exoproc) for the full
 picture of how these compose into cross-process hooking and instrumentation.

@@ -3,7 +3,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Deduplicated x64 thunk registry, gadget/prebound reuse, Win64 ABI linking, and composable call/capture/relay thunks for Exoproc.",
   "main": "./dist/index.js",
   "exports": {
@@ -47,8 +47,8 @@
     "url": "https://github.com/woldann/exoproc/issues"
   },
   "dependencies": {
-    "bun-xffi": "^0.8.0",
+    "bun-xffi": "^0.8.1",
     "exoproc-asm": "^0.7.1",
-    "exoproc-utils": "^0.8.0"
+    "exoproc-utils": "^0.8.1"
   }
 }
