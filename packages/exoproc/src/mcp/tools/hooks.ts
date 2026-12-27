@@ -1,5 +1,6 @@
 import { MinHook, type MinHookInstance } from 'bun-minhook';
 import {
+  AccessorLockedError,
   asDetourHookManager,
   asInterceptHookManager,
   type DetourInterceptHook,
@@ -7,9 +8,13 @@ import {
 import type * as Native from 'bun-winapi';
 import {
   createCFunction,
+  getActiveContext,
   normalizeType,
+  resolveScope,
+  runWithAccessor,
   type CTypeOrString,
   type HostAccessor,
+  type IMemoryAccessor,
 } from 'bun-xffi';
 import { resolveWin32Abi } from 'win32-abi';
 import { onSessionClose, resolveAccessor } from './session.js';
@@ -163,11 +168,15 @@ function getOrCreateInterceptRuntime(
       const start = performance.now();
       const args = await manager.getOriginalArgs(hit);
       let origCalled = false;
-      const callOriginal = async (...callArgs: (number | bigint)[]) => {
+      const callOriginal = async (...callArgs: unknown[]) => {
         origCalled = true;
+        const flat =
+          callArgs.length === 1 && Array.isArray(callArgs[0])
+            ? (callArgs[0] as (number | bigint)[])
+            : (callArgs as (number | bigint)[]);
         return await manager.callOriginal(
           hit,
-          ...(callArgs.length > 0 ? callArgs : args),
+          ...(flat.length > 0 ? flat : args),
         );
       };
 
@@ -232,6 +241,26 @@ function getOrCreateInterceptRuntime(
   return rt;
 }
 
+function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
+  const resolveActive = (): IMemoryAccessor => {
+    const acc = getActiveContext()?.accessor;
+    if (!acc) {
+      throw new AccessorLockedError(
+        `no active hook callback context for PID ${pid}`,
+      );
+    }
+    return acc;
+  };
+  return new Proxy({} as IMemoryAccessor, {
+    get(_target, prop) {
+      if (prop === 'processId') return pid;
+      const acc = resolveActive() as unknown as Record<PropertyKey, unknown>;
+      const val = acc[prop];
+      return typeof val === 'function' ? val.bind(acc) : val;
+    },
+  });
+}
+
 function makeRemoteFunctionStub(addr: bigint, label: string) {
   return createCFunction(
     addr,
@@ -249,7 +278,7 @@ function makeRemoteFunctionStub(addr: bigint, label: string) {
  * Cleanly disables, destroys, and removes all active native and JS intercept
  * hooks for `pid`. Automatically registered with `closeAccessor`.
  */
-export async function cleanupMinHooksForPid(
+export async function cleanupHooksForPid(
   pid: number,
   mem?: HostAccessor,
 ): Promise<void> {
@@ -293,7 +322,7 @@ export async function cleanupMinHooksForPid(
 }
 
 onSessionClose(async (pid, accessor) => {
-  await cleanupMinHooksForPid(pid, accessor);
+  await cleanupHooksForPid(pid, accessor);
 });
 
 export function listHooks(): {
@@ -473,21 +502,55 @@ export async function installHook(options: InstallHookOptions): Promise<{
     );
   }
 
+  const rt = getOrCreateInterceptRuntime(pid, engine);
+
   let handlerFn: ActiveJsHookRecord['handler'] | undefined;
   if (rawHandler) {
+    const state: Record<string, unknown> = {};
+    const scope = resolveScope(createActiveHookAccessorProxy(pid), {
+      globals: { state },
+    });
+    const reserved = new Set([
+      'args',
+      'tid',
+      'hookId',
+      'memory',
+      'callOriginal',
+      'state',
+    ]);
+    const scopeNames: string[] = [];
+    const scopeValues: unknown[] = [];
+    for (const [k, v] of Object.entries(scope)) {
+      if (reserved.has(k)) continue;
+      scopeNames.push(k);
+      scopeValues.push(v);
+    }
     const compiled = new AsyncFunction(
       'args',
       'tid',
       'hookId',
       'memory',
       'callOriginal',
+      'state',
+      ...scopeNames,
       rawHandler,
     );
-    handlerFn = (ctx) =>
-      compiled(ctx.args, ctx.tid, ctx.hookId, ctx.memory, ctx.callOriginal);
+    handlerFn = async (ctx) =>
+      await runWithAccessor(
+        ctx.memory as HostAccessor,
+        () =>
+          compiled(
+            ctx.args,
+            ctx.tid,
+            ctx.hookId,
+            ctx.memory,
+            ctx.callOriginal,
+            state,
+            ...scopeValues,
+          ),
+        { sync: false },
+      );
   }
-
-  const rt = getOrCreateInterceptRuntime(pid, engine);
   const targetFn = createCFunction(
     target,
     [resolvedReturns, resolvedArgs],

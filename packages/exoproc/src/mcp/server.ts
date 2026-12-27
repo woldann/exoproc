@@ -92,7 +92,7 @@ export function createCoreServices() {
     process: () => import('./tools/process.js'),
     desktop: () => import('./tools/desktop.js'),
     memory: () => import('./tools/memory.js'),
-    minhook: () => import('./tools/minhook.js'),
+    hooks: () => import('./tools/hooks.js'),
     nthread: () => import('./tools/nthread.js'),
     compile: () => import('./tools/compile.js'),
     execution: () => import('./tools/execution.js'),
@@ -406,7 +406,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
     'List all active hooks (native detours, JS intercepts, and trace hooks) including engine and hitCount.',
     {},
     async () => {
-      const { listHooks } = await import('./tools/minhook.js');
+      const { listHooks } = await import('./tools/hooks.js');
       return listHooks();
     },
   );
@@ -430,7 +430,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .string()
         .optional()
         .describe(
-          'Native detour address/symbol (e.g. "0xba1f650070" or "kernel32.dll!GetCurrentThreadId") OR JS async function body with { args, tid, hookId, memory, callOriginal } in scope. `args[]` and `await callOriginal(...args)` are `BigInt` values (e.g. `return orig + 1000n` or `Number(orig) + 1000`). Omit for passive trace mode.',
+          'Native detour address/symbol (e.g. "0xba1f650070" or "kernel32.dll!GetCurrentThreadId") OR JS async function body with { args, tid, hookId, memory, callOriginal, state } plus full Win32 runner scope (structs like MSG/RECT/POINT, defines, read/write/alloc/free/readString/writeString, Win32 APIs) bound to a persistent per-thread LockableMiddlewareAccessor(IndirectPipeCallHostAccessor). `args[]` and `await callOriginal(...args)` are `BigInt` values (e.g. `return orig + 1000n` or `Number(orig) + 1000`). Omit for passive trace mode.',
         ),
       engine: z
         .enum(['minhook'])
@@ -462,7 +462,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { installHook } = await import('./tools/minhook.js');
+      const { installHook } = await import('./tools/hooks.js');
       return await installHook(args);
     },
   );
@@ -489,7 +489,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .describe('Clear matched events after reading (default false).'),
     },
     async (args) => {
-      const { getHookEvents } = await import('./tools/minhook.js');
+      const { getHookEvents } = await import('./tools/hooks.js');
       return getHookEvents(args);
     },
   );
@@ -511,7 +511,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         ),
     },
     async (args) => {
-      const { removeHook } = await import('./tools/minhook.js');
+      const { removeHook } = await import('./tools/hooks.js');
       return await removeHook(args);
     },
   );
