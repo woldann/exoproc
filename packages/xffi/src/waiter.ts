@@ -1,31 +1,19 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ptr } from 'bun:ffi';
 import { Kernel32Impl } from './win/kernel32.js';
-import {
-  MAX_WAIT_SLOTS,
-  NO_DEADLINE,
-  WAKE_SLOT,
-  WAITER_SAB_BYTES,
-  createWaiterTable,
-  acquireWaiterLock,
-  releaseWaiterLock,
-  type WaiterTable,
-} from './waiter-shared.js';
+import { WorkerLocalAccessor } from './worker-local-accessor.js';
 
 export type WaitOutcome = 'signaled' | 'timeout' | 'error';
 
 const WAIT_OBJECT_0 = 0;
+const WAIT_TIMEOUT = 258;
 const WAIT_FAILED = 0xffffffff;
+/** `WaitForMultipleObjects` allows at most 64 handles; slot 0 is the wake event. */
+const MAX_REAL_SLOTS = 63;
+const MAX_FINITE_TIMEOUT_MS = 0xfffffffe;
+/** Never pass literal `INFINITE` so invalidated handles are still caught promptly. */
+const SELF_HEAL_INTERVAL_MS = 2000;
 
-/**
- * A few immediate checks (no delay at all) before backing off -- catches a
- * handle that's already signaled, or signals within microseconds, without
- * ever touching a timer.
- */
 const INSTANT_CHECKS = 3;
-
-/** Poll interval never grows past this, once the backoff ramp reaches it. */
 const MAX_POLL_INTERVAL_MS = 10;
 
 function pollDelayMs(attempt: number): number {
@@ -37,13 +25,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * The original non-blocking poll-loop implementation. Kept as a fallback for
- * the one case the shared-table/worker path below can't serve: more than
- * `MAX_WAIT_SLOTS - 1` waits already outstanding at once, since
- * `WaitForMultipleObjects` itself refuses more than 64 handles total (a hard
- * Windows limit, not something a bigger table works around).
- */
 async function waitAsyncPolling(
   handle: bigint,
   timeoutMs: number,
@@ -54,226 +35,175 @@ async function waitAsyncPolling(
     const result = Kernel32Impl.WaitForSingleObject(handle, 0);
     if (result === WAIT_OBJECT_0) return 'signaled';
     if (result === WAIT_FAILED) return 'error';
-    if (performance.now() >= deadline) {
-      return 'timeout';
-    }
+    if (performance.now() >= deadline) return 'timeout';
     const delay = pollDelayMs(attempt);
-    if (delay > 0) {
-      await sleep(delay);
+    if (delay > 0) await sleep(delay);
+  }
+}
+
+interface WaitEntry {
+  readonly handle: bigint;
+  readonly deadline: number;
+  readonly resolve: (outcome: WaitOutcome) => void;
+}
+
+const handlesBuf = new BigUint64Array(MAX_REAL_SLOTS + 1);
+const entries: WaitEntry[] = [];
+
+let waiterWorker: WorkerLocalAccessor | null = null;
+let wakeHandle = 0n;
+let loopRunning = false;
+let waiting = false;
+
+function ensureWorkerAndWake(): WorkerLocalAccessor | null {
+  if (!wakeHandle) {
+    const h = BigInt(Kernel32Impl.CreateEventA(0, 0, 0, 0));
+    if (!h) return null;
+    wakeHandle = h;
+  }
+  if (!waiterWorker) {
+    waiterWorker = new WorkerLocalAccessor();
+  }
+  return waiterWorker;
+}
+
+function drainReadyOrExpired(): boolean {
+  const now = Date.now();
+  let resolvedAny = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    const r = Kernel32Impl.WaitForSingleObject(entry.handle, 0);
+    if (r === WAIT_OBJECT_0) {
+      entries.splice(i, 1);
+      entry.resolve('signaled');
+      resolvedAny = true;
+    } else if (r === WAIT_FAILED) {
+      entries.splice(i, 1);
+      entry.resolve('error');
+      resolvedAny = true;
+    } else if (now >= entry.deadline) {
+      entries.splice(i, 1);
+      entry.resolve('timeout');
+      resolvedAny = true;
     }
   }
+  return resolvedAny;
 }
 
-interface PendingWait {
-  resolve: (outcome: WaitOutcome) => void;
-  generation: number;
-}
-
-/**
- * Everything the shared-table/worker path needs, bundled as one unit rather
- * than scattered module-level globals -- there is still exactly one
- * (lazily-created) instance per process, but every consumer receives it
- * explicitly instead of reading it back out of module state, so there's no
- * "is it initialized yet" non-null assertion anywhere.
- */
-interface WaiterRuntime {
-  readonly worker: Worker;
-  readonly table: WaiterTable;
-  readonly wakeHandle: bigint;
-  readonly pending: (PendingWait | undefined)[];
-  activeWaits: number;
-}
-
-function handleWorkerMessage(runtime: WaiterRuntime, e: MessageEvent): void {
-  const { slot, generation, outcome } = e.data as {
-    slot: number;
-    generation: number;
-    outcome: WaitOutcome;
-  };
-  const entry = runtime.pending[slot];
-  if (!entry || entry.generation !== generation) return; // stale report
-  runtime.pending[slot] = undefined;
-
-  // Only now -- having definitively claimed this exact report -- release the
-  // slot for reuse. This has to be the ONLY place `occupied` transitions
-  // 1->0: the worker used to do it immediately after evicting, but that let
-  // a fast-enough `waitAsync` reallocate the slot (bumping its generation)
-  // before this report was ever delivered, so the generation check above
-  // would then correctly -- but permanently -- discard it as stale,
-  // orphaning the original call's promise forever. Reproduced both on a
-  // real Windows machine and, rarely, under Wine, in
-  // tests/xffi/waiter-stress.test.ts's churn test.
-  acquireWaiterLock(runtime.table.lock);
-  runtime.table.occupied[slot] = 0;
-  releaseWaiterLock(runtime.table.lock);
-
-  runtime.activeWaits--;
-  if (runtime.activeWaits === 0) {
-    (runtime.worker as any).unref?.();
-  }
-
-  entry.resolve(outcome);
-}
-
-let runtimePromise: Promise<WaiterRuntime | null> | undefined;
-
-function resolveWaiterWorkerUrl(): string | null {
-  const ext = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+async function runLoop(worker: WorkerLocalAccessor): Promise<void> {
+  loopRunning = true;
   try {
-    const siblingUrl = new URL(`./waiter-worker${ext}`, import.meta.url);
-    if (siblingUrl.protocol === 'file:') {
-      const siblingPath = fileURLToPath(siblingUrl);
-      if (existsSync(siblingPath)) {
-        return siblingUrl.href;
+    while (entries.length > 0) {
+      if (drainReadyOrExpired()) continue;
+      if (entries.length === 0) break;
+
+      const snapshot = entries.slice();
+      const count = snapshot.length + 1;
+      handlesBuf[0] = wakeHandle;
+      let minDeadline = Infinity;
+      for (let i = 0; i < snapshot.length; i++) {
+        const entry = snapshot[i]!;
+        handlesBuf[i + 1] = entry.handle;
+        if (entry.deadline < minDeadline) minDeadline = entry.deadline;
       }
-    }
-  } catch {}
 
-  const fallbacks = [
-    join(process.cwd(), 'packages', 'xffi', 'dist', 'waiter-worker.js'),
-    join(process.cwd(), 'packages', 'xffi', 'src', 'waiter-worker.ts'),
-  ];
-  for (const candidate of fallbacks) {
-    if (existsSync(candidate)) {
-      return pathToFileURL(candidate).href;
-    }
-  }
-  return null;
-}
+      const timeoutMs =
+        minDeadline === Infinity
+          ? SELF_HEAL_INTERVAL_MS
+          : Math.max(
+              0,
+              Math.min(
+                Math.ceil(minDeadline - Date.now()),
+                MAX_FINITE_TIMEOUT_MS,
+              ),
+            );
 
-/**
- * Lazily creates the shared table and spawns the worker, resolving once the
- * worker has actually entered its wait loop.
- *
- * Returns `null` if the standalone worker script cannot be resolved or fails
- * to initialize (e.g. inside a single-file bundle without sidecar workers),
- * letting `waitAsync` cleanly fall back to `waitAsyncPolling` instead of hanging.
- */
-function ensureStarted(): Promise<WaiterRuntime | null> {
-  if (runtimePromise) return runtimePromise;
-
-  const workerUrl = resolveWaiterWorkerUrl();
-  if (!workerUrl) {
-    runtimePromise = Promise.resolve(null);
-    return runtimePromise;
-  }
-
-  const sab = new SharedArrayBuffer(WAITER_SAB_BYTES);
-  const table = createWaiterTable(sab);
-  const pending: (PendingWait | undefined)[] = new Array(MAX_WAIT_SLOTS);
-
-  const wakeHandle = BigInt(Kernel32Impl.CreateEventA(0, 0, 0, 0));
-  table.handles[WAKE_SLOT] = wakeHandle;
-  table.occupied[WAKE_SLOT] = 1;
-  table.deadline[WAKE_SLOT] = NO_DEADLINE;
-  Kernel32Impl.SetEvent(wakeHandle);
-
-  let w: Worker;
-  try {
-    w = new Worker(workerUrl);
-  } catch {
-    Kernel32Impl.CloseHandle(wakeHandle);
-    runtimePromise = Promise.resolve(null);
-    return runtimePromise;
-  }
-  const runtime: WaiterRuntime = {
-    worker: w,
-    table,
-    wakeHandle,
-    pending,
-    activeWaits: 0,
-  };
-
-  runtimePromise = new Promise<WaiterRuntime | null>((resolveReady) => {
-    let settled = false;
-    w.onmessage = (e: MessageEvent) => {
-      if ((e.data as { type?: string }).type === 'ready') {
-        settled = true;
-        w.onmessage = (msg: MessageEvent) => handleWorkerMessage(runtime, msg);
-        resolveReady(runtime);
+      waiting = true;
+      let ret: number;
+      try {
+        ret = Number(
+          await worker.call(
+            Kernel32Impl.WaitForMultipleObjects,
+            count,
+            ptr(handlesBuf),
+            0,
+            timeoutMs,
+          ),
+        );
+      } catch {
+        // Worker unavailable (e.g. missing sidecar asset): drain remaining via polling.
+        const remaining = entries.splice(0, entries.length);
+        for (const entry of remaining) {
+          const left =
+            entry.deadline === Infinity
+              ? -1
+              : Math.max(0, entry.deadline - Date.now());
+          void waitAsyncPolling(entry.handle, left).then(entry.resolve);
+        }
         return;
+      } finally {
+        waiting = false;
       }
-    };
-    w.onerror = () => {
-      if (!settled) {
-        settled = true;
-        try {
-          w.terminate();
-        } catch {}
-        Kernel32Impl.CloseHandle(wakeHandle);
-        resolveReady(null);
+
+      if (ret === WAIT_OBJECT_0 || ret === WAIT_TIMEOUT) {
+        continue;
       }
-    };
-  });
-  w.postMessage({ sab });
-
-  return runtimePromise;
-}
-
-function findFreeSlot(t: WaiterTable): number {
-  for (let i = WAKE_SLOT + 1; i < MAX_WAIT_SLOTS; i++) {
-    if (t.occupied[i] === 0) return i;
+      if (ret > WAIT_OBJECT_0 && ret < WAIT_OBJECT_0 + count) {
+        const fired = snapshot[ret - 1]!;
+        const idx = entries.indexOf(fired);
+        if (idx !== -1) {
+          entries.splice(idx, 1);
+          fired.resolve('signaled');
+        }
+        continue;
+      }
+      if (ret === WAIT_FAILED && !drainReadyOrExpired()) {
+        await sleep(1);
+      }
+    }
+  } finally {
+    loopRunning = false;
   }
-  return -1;
 }
 
 /**
  * Waits for `handle` to signal, or `timeoutMs` to elapse (pass a negative
- * number for an infinite wait), without blocking this thread.
+ * number for an infinite wait), without blocking the calling thread.
  *
- * Backed by a dedicated worker that runs a single `WaitForMultipleObjects`
- * loop (a real OS wait, not a poll) over a table of handles shared with this
- * thread via a `SharedArrayBuffer`. Registering a new wait writes the handle
- * *and its absolute deadline* into a free slot and `SetEvent`s a reserved
- * wake handle (slot 0), which kicks the worker's blocking call so it picks
- * up the updated table. The worker itself derives its `WaitForMultipleObjects`
- * timeout from the nearest deadline across all occupied slots and reports
- * back one of three outcomes per slot -- `'signaled'`, `'timeout'`, or
- * `'error'` (the handle became invalid, isolated via bisecting repeated
- * `WaitForMultipleObjects` calls -- see `waiter-worker.ts`) -- which this
- * resolves that slot's promise with. Because the kernel enforces the
- * timeout, not a JS timer on either thread, it can't be delayed by either
- * thread being busy. A per-slot generation counter guards against a stale
- * report (e.g. for a slot since reallocated) resolving the wrong caller.
- *
- * Falls back to the old non-blocking `WaitForSingleObject(handle, 0)` poll
- * loop when the shared table is full (`WaitForMultipleObjects` itself caps
- * out at 64 handles) -- see `waitAsyncPolling`.
+ * Uses a single dedicated `WorkerLocalAccessor` calling
+ * `WaitForMultipleObjects` over up to 63 concurrent handles (slot 0 is an
+ * auto-reset wake event). Overflow waits or environments without the worker
+ * asset cleanly fall back to `waitAsyncPolling`.
  */
 export async function waitAsync(
   handle: bigint,
   timeoutMs: number,
 ): Promise<WaitOutcome> {
-  const runtime = await ensureStarted();
-  if (!runtime) {
+  const immediate = Kernel32Impl.WaitForSingleObject(handle, 0);
+  if (immediate === WAIT_OBJECT_0) return 'signaled';
+  if (immediate === WAIT_FAILED) return 'error';
+  if (timeoutMs === 0) return 'timeout';
+
+  if (entries.length >= MAX_REAL_SLOTS) {
     return waitAsyncPolling(handle, timeoutMs);
   }
-  const { table, wakeHandle, pending } = runtime;
 
-  acquireWaiterLock(table.lock);
-  const slot = findFreeSlot(table);
-  if (slot === -1) {
-    releaseWaiterLock(table.lock);
-    if (runtime.activeWaits === 0) {
-      (runtime.worker as any).unref?.();
-    }
+  const worker = ensureWorkerAndWake();
+  if (!worker) {
     return waitAsyncPolling(handle, timeoutMs);
   }
-  table.occupied[slot] = 1;
-  table.handles[slot] = handle;
-  table.deadline[slot] = timeoutMs >= 0 ? Date.now() + timeoutMs : NO_DEADLINE;
-  const generation = (table.generation[slot] =
-    (table.generation[slot]! + 1) >>> 0);
-  releaseWaiterLock(table.lock);
-
-  if (runtime.activeWaits === 0) {
-    (runtime.worker as any).ref?.();
-  }
-  runtime.activeWaits++;
-
-  Kernel32Impl.SetEvent(wakeHandle);
 
   return new Promise<WaitOutcome>((resolve) => {
-    pending[slot] = { resolve, generation };
+    entries.push({
+      handle,
+      deadline: timeoutMs < 0 ? Infinity : Date.now() + timeoutMs,
+      resolve,
+    });
+    if (waiting) {
+      Kernel32Impl.SetEvent(wakeHandle);
+    }
+    if (!loopRunning) {
+      void runLoop(worker);
+    }
   });
 }

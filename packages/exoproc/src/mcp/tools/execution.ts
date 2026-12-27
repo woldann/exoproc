@@ -1,10 +1,12 @@
-import { concreteWorkerLocalAccessor, execute, User32Impl } from 'bun-xffi';
+import { execute, User32Impl, WorkerLocalAccessor } from 'bun-xffi';
 import { Handle, Module, Process, Thread, Window } from 'bun-winapi';
 import {
   cachedWindowTitles,
   hasActiveSession,
   resolveAccessor,
 } from './session.js';
+
+const localWorkerAccessor = new WorkerLocalAccessor();
 
 export interface ExecuteCodeOptions {
   session?: string | number;
@@ -202,9 +204,9 @@ export async function executeCode(
 }
 
 /**
- * Executes a local Win32/JS snippet using the global
- * `concreteWorkerLocalAccessor` so every native `call()` runs on a dedicated
- * OS Worker thread (`sync: false`).
+ * Executes a local Win32/JS snippet using a dedicated `WorkerLocalAccessor`
+ * owned by this tool so every native `call()` runs on an OS Worker thread
+ * (`sync: false`).
  *
  * Blocking calls (e.g. `await SendMessageW(...)`, `await Sleep(...)`) never
  * freeze the host event loop or deadlock active hook NamedPipe servers. If a
@@ -217,7 +219,7 @@ export async function executeLocalCode(
   const logs: string[] = [];
   const timeoutMs = options.timeoutMs ?? 15000;
   try {
-    const res = await execute(concreteWorkerLocalAccessor, options.code, {
+    const res = await execute(localWorkerAccessor, options.code, {
       unicode: options.unicode ?? true,
       sync: false,
       timeoutMs,
@@ -241,7 +243,7 @@ export async function executeLocalCode(
       typeof err?.message === 'string' &&
       err.message.includes('Execution timed out')
     ) {
-      concreteWorkerLocalAccessor.reset();
+      localWorkerAccessor.reset();
     }
     return {
       success: false,

@@ -174,6 +174,9 @@ export class WorkerLocalAccessor
         const entry = this.pending.get(msg.id);
         if (!entry) return;
         this.pending.delete(msg.id);
+        if (this.pending.size === 0) {
+          (worker as any).unref?.();
+        }
         if (msg.ok) {
           entry.resolve(msg.result);
         } else {
@@ -184,6 +187,7 @@ export class WorkerLocalAccessor
       };
 
       worker.onerror = (ev) => {
+        (worker as any).unref?.();
         const err =
           ev instanceof Error ? ev : new Error(ev?.message ?? 'Worker error');
         this.rejectAllPending(err);
@@ -217,6 +221,9 @@ export class WorkerLocalAccessor
     );
 
     return await new Promise<CCallResult>((resolve, reject) => {
+      if (this.pending.size === 0) {
+        (worker as any).ref?.();
+      }
       this.pending.set(id, { resolve, reject, keepAlive });
       worker.postMessage({
         id,
@@ -249,6 +256,3 @@ export class WorkerLocalAccessor
     this.reset();
   }
 }
-
-export const concreteWorkerLocalAccessor: WorkerLocalAccessor =
-  new WorkerLocalAccessor();

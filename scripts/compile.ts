@@ -98,7 +98,6 @@ async function main() {
         aotArgs.push(explain);
       }
       const assets = [
-        join(ROOT_DIR, 'packages', 'xffi', 'dist', 'waiter-worker.js'),
         join(ROOT_DIR, 'packages', 'xffi', 'dist', 'local-call-worker.js'),
         join(ROOT_DIR, '.agents', 'skills', 'exoproc', 'SKILL.md'),
       ];
