@@ -70,7 +70,8 @@ export const imageResponse = (res: {
 
 const CORE_MCP_INSTRUCTIONS = [
   'EXOPROC CORE & PLUGIN RUNTIME BRIEFING:',
-  'Exoproc is a modular native systems host with dynamic plugin loading (`exoproc-plugin-sdk`). Core exposes 20 native Windows x64 reverse engineering primitives; additional capabilities register dynamically via plugins.',
+  'Exoproc is a modular native systems host with dynamic plugin loading (`exoproc-plugin-sdk`). Core exposes 21 native Windows x64 reverse engineering primitives; additional capabilities register dynamically via plugins.',
+  'Notes: (1) `open_accessor` parks the hijacked target thread (often the UI thread) at a spin stub while attached, so external synchronous `SendMessageW` calls to that window will block until `close_accessor` — use `execute_code` (runs on the hijacked thread) or async `PostMessageW`. (2) Both `execute_code` and `execute_local_code` run Win32 calls asynchronously: use `await` when reading return values. (3) In `hook_install` JS handlers, `args[]` and `callOriginal(...)` are `BigInt` values.',
 ];
 
 export interface CreateMcpServerOptions {
@@ -245,7 +246,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
   // 2. Accessor Session Lifecycle
   register(
     'open_accessor',
-    'Open an accessor session attached to a target process (by PID). The MCP server supports at most ONE active accessor session at a time. Subsequent tools operate on this active session until close_accessor is called.',
+    'Open an accessor session attached to a target process (by PID). The MCP server supports at most ONE active accessor session at a time. Note: `IndirectNThreadHostAccessor` parks the hijacked thread (often the target UI thread) at its spin stub while open, so external synchronous `SendMessageW` calls to that window block until `close_accessor` — use `execute_code` or async `PostMessageW` while attached.',
     {
       pid: z
         .number()
@@ -399,42 +400,20 @@ function buildServerWithHost(host: PluginHost): McpServer {
     },
   );
 
-  // 4. minhook (5-byte trampoline detour)
-  register('list_hooks', 'List all active minhook instances.', {}, async () => {
-    const { listHooks } = await import('./tools/minhook.js');
-    return listHooks();
-  });
-
+  // 4. Unified hooks (native detour + JS intercept/trace over NamedPipe)
   register(
-    'minhook_install',
-    'Install a 5-byte JMP relative trampoline detour hook across process boundaries (with automatic 14-byte far relay when >2GB away). Requires an active accessor session.',
-    {
-      session: z
-        .union([z.string(), z.number()])
-        .optional()
-        .describe(
-          'Active accessor sessionId, PID, or session file path (defaults to active session)',
-        ),
-      targetAddress: z
-        .string()
-        .describe(
-          'Target function virtual address in hex or symbol (e.g. "user32.dll!SendMessageW")',
-        ),
-      detourAddress: z
-        .string()
-        .describe(
-          'Detour function virtual address in hex or symbol (e.g. "kernel32.dll!GetCurrentThreadId") to redirect execution to',
-        ),
-    },
-    async (args) => {
-      const { installMinHook } = await import('./tools/minhook.js');
-      return await installMinHook(args);
+    'list_hooks',
+    'List all active hooks (native detours, JS intercepts, and trace hooks) including engine and hitCount.',
+    {},
+    async () => {
+      const { listHooks } = await import('./tools/minhook.js');
+      return listHooks();
     },
   );
 
   register(
-    'minhook_remove',
-    'Remove an active 5-byte minhook and restore target function prologue.',
+    'hook_install',
+    'Install a hook on a target function (hex address, bare Win32 name like "SendMessageA", or "module!Export"). Automatically detects mode from handler: hex/symbol -> native detour, JS async body -> live JS intercept over shared NamedPipe, omitted -> passive trace/spy mode. Auto-infers args/returns and owning DLL from win32-abi. Defaults to engine "minhook".',
     {
       session: z
         .union([z.string(), z.number()])
@@ -445,12 +424,95 @@ function buildServerWithHost(host: PluginHost): McpServer {
       targetAddress: z
         .string()
         .describe(
-          'Target function virtual address in hex or symbol (e.g. "user32.dll!SendMessageW")',
+          'Target function hex address, bare Win32 name (e.g. "SendMessageA"), or "module!Export" (e.g. "user32.dll!SendMessageW")',
+        ),
+      handler: z
+        .string()
+        .optional()
+        .describe(
+          'Native detour address/symbol (e.g. "0xba1f650070" or "kernel32.dll!GetCurrentThreadId") OR JS async function body with { args, tid, hookId, memory, callOriginal } in scope. `args[]` and `await callOriginal(...args)` are `BigInt` values (e.g. `return orig + 1000n` or `Number(orig) + 1000`). Omit for passive trace mode.',
+        ),
+      engine: z
+        .enum(['minhook'])
+        .optional()
+        .default('minhook')
+        .describe(
+          'Underlying detour hook engine to use (defaults to "minhook").',
+        ),
+      args: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'Optional argument C types for JS/trace modes (auto-inferred from win32-abi when omitted).',
+        ),
+      returns: z
+        .string()
+        .optional()
+        .describe(
+          'Optional return C type for JS/trace modes (auto-inferred from win32-abi when omitted).',
+        ),
+      maxEvents: z
+        .number()
+        .int()
+        .min(1)
+        .max(2000)
+        .optional()
+        .describe(
+          'Max hit events kept in the ring buffer for JS/trace modes (default 200).',
         ),
     },
     async (args) => {
-      const { removeMinHook } = await import('./tools/minhook.js');
-      return await removeMinHook(args);
+      const { installHook } = await import('./tools/minhook.js');
+      return await installHook(args);
+    },
+  );
+
+  register(
+    'hook_events',
+    'Read recent hit events captured by active JS intercept or trace hooks from their ring buffers.',
+    {
+      targetAddress: z
+        .string()
+        .optional()
+        .describe('Optional filter by target hex address or symbol'),
+      hookId: z.number().int().optional().describe('Optional filter by hookId'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe('Maximum number of events to return (default 50).'),
+      clear: z
+        .boolean()
+        .optional()
+        .describe('Clear matched events after reading (default false).'),
+    },
+    async (args) => {
+      const { getHookEvents } = await import('./tools/minhook.js');
+      return getHookEvents(args);
+    },
+  );
+
+  register(
+    'hook_remove',
+    'Remove any active hook (native detour, JS intercept, or trace) and restore the target function prologue.',
+    {
+      session: z
+        .union([z.string(), z.number()])
+        .optional()
+        .describe(
+          'Active accessor sessionId, PID, or session file path (defaults to active session)',
+        ),
+      targetAddress: z
+        .string()
+        .describe(
+          'Target function hex address or symbol (e.g. "SendMessageW" or "user32.dll!SendMessageW")',
+        ),
+    },
+    async (args) => {
+      const { removeHook } = await import('./tools/minhook.js');
+      return await removeHook(args);
     },
   );
 
@@ -514,7 +576,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'execute_code',
-    'Execute JavaScript/TypeScript code inside the currently active target process session (must call open_accessor first). All Win32 `#define` constants, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 functions, target identifiers (`PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`), `pumpMessages`, and `memory` are globally in scope. Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
+    'Execute JavaScript/TypeScript code inside the currently active target process session (must call open_accessor first). All Win32 `#define` constants, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 functions, target identifiers (`PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`), `pumpMessages`, and `memory` are globally in scope. Remote Win32 and memory calls run asynchronously (non-blocking) — use `await` when consuming their return values (e.g. `await SendMessageW(...)`). Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
     {
       session: z
         .union([z.string(), z.number()])
@@ -554,7 +616,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
 
   register(
     'execute_local_code',
-    'Execute JavaScript/TypeScript code directly within the local runner process with all Win32 constants, structs, macros, and API functions globally in scope. Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
+    'Execute JavaScript/TypeScript code locally using `WorkerLocalAccessor` with all Win32 constants, structs, macros, and API functions globally in scope. Native calls run asynchronously on a dedicated OS worker thread (`await SendMessageW(...)`, `await Sleep(...)`), so blocking calls cannot freeze the host process or deadlock active hooks and `timeoutMs` resets hung calls. While an accessor session is open on a target GUI process, its UI thread is parked — avoid synchronous `SendMessageW` to that window from `execute_local_code` (use `execute_code` or `PostMessageW`). Use JS/TS syntax (e.g. `BigInt(0x100ca)` instead of C casts).',
     {
       code: z
         .string()

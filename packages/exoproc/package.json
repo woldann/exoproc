@@ -77,7 +77,8 @@
     "bun-capstone": "^0.7.1",
     "exoproc-accessors": "^0.8.0",
     "exoproc-ipc": "^0.8.0",
-    "exoproc-asm": "^0.7.1"
+    "exoproc-asm": "^0.7.1",
+    "win32-abi": "^0.7.1"
   },
   "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {

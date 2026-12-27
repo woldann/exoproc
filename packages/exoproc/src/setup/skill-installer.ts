@@ -27,7 +27,7 @@ Exoproc is a single-binary Bun AOT MCP host exposing **20 core native Windows x6
 ## Core Native Windows x64 RE Workflow (20 Tools)
 1. \`list_processes\` / \`list_windows\` — find target PID.
 2. \`open_accessor({ pid })\` — open the single active session.
-3. Use \`execute_code\`, \`execute_local_code\`, \`read_memory\`, \`write_memory\`, \`scan_pattern\`, \`allocate_memory\`, \`minhook_install\`, \`minhook_remove\`, \`list_hooks\`, \`call\`, \`compile_c\`, \`compile_shellcode\`, \`disassemble\`, \`take_screenshot\`.
+3. Use \`execute_code\`, \`execute_local_code\`, \`read_memory\`, \`write_memory\`, \`scan_pattern\`, \`allocate_memory\`, \`hook_install\`, \`hook_remove\`, \`hook_events\`, \`list_hooks\`, \`call\`, \`compile_c\`, \`compile_shellcode\`, \`disassemble\`, \`take_screenshot\`.
 4. Clean exit: \`close_accessor({})\`.
 
 ## Plugins

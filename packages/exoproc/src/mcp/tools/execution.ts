@@ -1,4 +1,4 @@
-import { concreteLocalMemoryAccessor, execute, User32Impl } from 'bun-xffi';
+import { concreteWorkerLocalAccessor, execute, User32Impl } from 'bun-xffi';
 import { Handle, Module, Process, Thread, Window } from 'bun-winapi';
 import {
   cachedWindowTitles,
@@ -176,7 +176,7 @@ export async function executeCode(
   try {
     const res = await execute(acc, options.code, {
       unicode: options.unicode ?? true,
-      sync: true,
+      sync: false,
       timeoutMs: options.timeoutMs ?? 15000,
       globals: targetGlobals,
       onLog: (line: string) => logs.push(line),
@@ -206,20 +206,26 @@ export async function executeCode(
 }
 
 /**
- * Executes a code snippet directly in the local runner process with all Win32 `#define` constants,
- * structs (`RECT`, `MSG`, `POINT`, `WNDCLASSEXW`, etc.), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`),
- * and Win32 functions globally in scope.
+ * Executes a local Win32/JS snippet using the global
+ * `concreteWorkerLocalAccessor` so every native `call()` runs on a dedicated
+ * OS Worker thread (`sync: false`).
+ *
+ * Blocking calls (e.g. `await SendMessageW(...)`, `await Sleep(...)`) never
+ * freeze the host event loop or deadlock active hook NamedPipe servers. If a
+ * call exceeds `timeoutMs`, the worker thread is reset cleanly so subsequent
+ * calls start fresh.
  */
 export async function executeLocalCode(
   options: ExecuteLocalCodeOptions,
 ): Promise<ExecutionResponse> {
   const logs: string[] = [];
+  const timeoutMs = options.timeoutMs ?? 15000;
   try {
     const currentArgs = getSessionSavedArgs();
-    const res = await execute(concreteLocalMemoryAccessor, options.code, {
+    const res = await execute(concreteWorkerLocalAccessor, options.code, {
       unicode: options.unicode ?? true,
-      sync: true,
-      timeoutMs: options.timeoutMs ?? 15000,
+      sync: false,
+      timeoutMs,
       globals: {
         Window,
         Process,
@@ -238,6 +244,12 @@ export async function executeLocalCode(
       logs,
     };
   } catch (err: any) {
+    if (
+      typeof err?.message === 'string' &&
+      err.message.includes('Execution timed out')
+    ) {
+      concreteWorkerLocalAccessor.reset();
+    }
     return {
       success: false,
       result: {

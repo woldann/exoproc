@@ -253,10 +253,34 @@ export async function closeAccessor(options?: {
 
   const s = current;
 
-  // Run registered cleanup hooks (MinHook restoration, Minecraft controller stop, etc.)
+  const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`Timed out after ${ms}ms`));
+      }, ms);
+      p.then(
+        (value) => {
+          clearTimeout(timer);
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          if (settled) return;
+          settled = true;
+          reject(err);
+        },
+      );
+    });
+
+  // Run registered cleanup hooks (MinHook / JS intercept restoration, etc.)
   for (const hook of closeHooks) {
     try {
-      await hook(s.pid, s.accessor);
+      await withTimeout(Promise.resolve(hook(s.pid, s.accessor)), 5000);
     } catch (err) {
       console.error('[closeAccessor] cleanup hook error:', err);
     }
@@ -266,7 +290,7 @@ export async function closeAccessor(options?: {
 
   try {
     if (typeof (s.accessor as any).deinit === 'function') {
-      await (s.accessor as any).deinit();
+      await withTimeout((s.accessor as any).deinit(), 5000);
     }
   } catch (err) {
     console.error('[closeAccessor] s.accessor.deinit error:', err);

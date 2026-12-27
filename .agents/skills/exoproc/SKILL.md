@@ -6,7 +6,7 @@ description: >-
 
 # Exoproc MCP Server Guide
 
-Exoproc exposes **20 core native Windows x64 reverse engineering MCP tools**, plus any additional tools registered by user-installed plugins (`exoproc plugin`).
+Exoproc exposes **21 core native Windows x64 reverse engineering MCP tools**, plus any additional tools registered by user-installed plugins (`exoproc plugin`).
 
 > **Guideline:** Use Exoproc MCP tools directly when interacting with a live Windows process. Do not browse the Exoproc source repository unless asked to modify Exoproc itself.
 
@@ -31,11 +31,11 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
 | Run Win32 UI / memory script in target            | `execute_code`                                       |
 | Run Win32 script in local runner (no attach)      | `execute_local_code`                                 |
 | Inject custom C logic / detour body               | `compile_c` / `compile_shellcode` (`inject: true`)   |
-| Redirect a function prologue                      | `minhook_install` (`targetAddress`, `detourAddress`) |
+| Redirect a function or intercept it in JS         | `hook_install` (`targetAddress`, optional `handler`) |
 | Inspect machine code instructions                 | `disassemble` (always pass `bytesHex`)               |
 | Visually verify a window or desktop               | `take_screenshot` (returns native MCP image)         |
 
-## Core Tool Reference & Exact Parameters (20 Tools)
+## Core Tool Reference & Exact Parameters (21 Tools)
 
 - **Process & Shell**
   - `list_processes` — list running processes (`pid`, name).
@@ -49,10 +49,15 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
   - `write_memory({ address, hex, session? })` — parameter is `hex` (e.g. `"90 90 90"` or `"909090"`), not `bytes` or `data`.
   - `scan_pattern({ pattern, address?, size?, maxMatches?, session? })` — AOB scan supporting `?`, `??`, `x`, and `xx` wildcards (uses the longest contiguous literal run as anchor and verifies full mask). Defaults to `address: "0x10000"`, `size: 0x1000000` (16 MB), so always pass the module base `address` and `size` for x64 binaries (`0x7ff7...`).
   - `allocate_memory({ size, protect?, session? })` — allocate virtual memory (defaults to `PAGE_EXECUTE_READWRITE`).
-- **Function Detours (MinHook)**
-  - `minhook_install({ targetAddress, detourAddress, session? })` — 5-byte relative JMP trampoline detour (automatic 14-byte far relay when >2 GB away). Both `targetAddress` and `detourAddress` accept hex addresses or symbols (e.g. `"user32.dll!SendMessageW"`).
-  - `minhook_remove({ targetAddress, session? })` — remove hook and restore original prologue (accepts hex address or `"module!Export"` symbol).
-  - `list_hooks` — list all active MinHook instances.
+- **Function Hooks (Native Detour & JS Intercept/Trace)**
+  - `hook_install({ targetAddress, handler?, engine?, args?, returns?, maxEvents?, session? })` — unified hook installer (`engine` defaults to `"minhook"`). Mode is auto-detected from `handler`:
+    - Hex address (`"0x..."`), `"module!Export"`, or bare Win32 symbol → direct native detour (zero pipe overhead).
+    - JS async body (with `{ args, tid, hookId, memory, callOriginal }`) → live JS intercept over shared `bun-thunks` NamedPipe (64 B stub per additional hook).
+    - Omitted → passive `trace` mode (logs hits to ring buffer & calls original).
+    - Target accepts hex addresses, bare Win32 names (`"SendMessageA"`), or `"module!Export"`; `win32-abi` auto-infers both `args`/`returns` and the owning DLL (even if mis-qualified like `"kernel32!SendMessageA"`).
+  - `hook_events({ targetAddress?, hookId?, limit?, clear? })` — read recent hits captured by active JS/trace hooks.
+  - `hook_remove({ targetAddress, session? })` — remove any active hook (native, JS intercept, or trace) and restore original prologue.
+  - `list_hooks` — list all active hooks with `kind`, `engine`, `trampoline`, and `hitCount`.
 - **Thread Hijacking & Win32 Scripting**
   - `call({ address?, moduleName?, functionName?, args?, argTypes?, returnType?, threadId?, session? })` — call a target function through the active accessor (e.g. on a hijacked thread, no `CreateRemoteThread`). Accepts `"kernel32.dll!GetCurrentProcessId"` or separate `moduleName`/`functionName`.
   - `execute_code({ code, unicode?, timeoutMs?, session? })` — execute JavaScript/TypeScript (AsyncFunction — use `BigInt(0x...)` instead of C casts) in the active session. Preloaded globals: Win32 `#define`s, structs (`RECT`, `POINT`, `SIZE`, `MSG`, `WNDCLASSEXW`, `MEMORY_BASIC_INFORMATION`), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`, `TEXT`, `L`), Win32 APIs, `PID`, `TID`, `HWND`, `EDIT_HWND`, `WINDOWS`, `pumpMessages`, and `memory`.
@@ -68,9 +73,9 @@ Only **one** remote accessor session is active at a time. Always call `close_acc
 
 1. `open_accessor({ pid })`
 2. Inspect prologue with `read_memory` → `disassemble({ bytesHex, address })`
-3. Compile detour with `compile_c({ code, inject: true })` to get `detourAddress`
-4. `minhook_install({ targetAddress, detourAddress })`
-5. Verify behavior (e.g. `call` or `take_screenshot`), then `minhook_remove({ targetAddress })` and `close_accessor({})`
+3. Compile detour with `compile_c({ code, inject: true })` (or write a JS handler)
+4. `hook_install({ targetAddress, handler })` (address/symbol or JS body; omit for trace)
+5. Verify behavior (e.g. `call`, `hook_events`, or `take_screenshot`), then `hook_remove({ targetAddress })` and `close_accessor({})`
 
 ## Notes
 

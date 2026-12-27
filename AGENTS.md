@@ -171,7 +171,7 @@ The active hooking strategy — a real MinHook-style trampoline/detour hook (5-b
 
 The high-level CLI, setup engine, and Model Context Protocol (MCP) server live in `packages/exoproc`:
 
-- **MCP Server (`src/mcp/`)** — Dedicated stdio Model Context Protocol server exposing 20 core native tools (`list_processes`, `spawn_process`, `execute_command`, `open_accessor`, `close_accessor`, `read_memory`, `write_memory`, `scan_pattern`, `allocate_memory`, `list_hooks`, `minhook_install`, `minhook_remove`, `call`, `execute_code`, `execute_local_code`, `disassemble`, `compile_c`, `compile_shellcode`, `list_windows`, `take_screenshot`). Pure stdio transport, zero ports, zero background daemon.
+- **MCP Server (`src/mcp/`)** — Dedicated stdio Model Context Protocol server exposing 21 core native tools (`list_processes`, `spawn_process`, `execute_command`, `open_accessor`, `close_accessor`, `read_memory`, `write_memory`, `scan_pattern`, `allocate_memory`, `list_hooks`, `hook_install`, `hook_remove`, `hook_events`, `call`, `execute_code`, `execute_local_code`, `disassemble`, `compile_c`, `compile_shellcode`, `list_windows`, `take_screenshot`). Pure stdio transport, zero ports, zero background daemon.
 - **CLI (`src/cli.ts`)** — Unified binary providing:
   - `exoproc setup` — Multi-agent setup wizard detecting and configuring Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
   - `exoproc doctor` — Host environment, AI agent configuration, and binary dependencies SHA checksum diagnostics.
