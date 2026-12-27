@@ -12,7 +12,6 @@ import {
   WaitReturn,
   resolveAddress,
   stackAlign16,
-  Kernel32Impl,
   type IHostAccessor,
   makeStub,
 } from 'bun-xffi';
@@ -77,60 +76,6 @@ const STACK_ADD = -4096n;
  */
 const CTX_FLAGS =
   ContextFlags.INTEGER | ContextFlags.CONTROL | ContextFlags.FLOATING_POINT;
-
-let _ntUserGetMessageRetAddr: bigint | null | undefined;
-
-/**
- * Resolves the `ret` address immediately following `syscall` in
- * `win32u.dll!NtUserGetMessage`, if `win32u.dll` is loaded in this process.
- *
- * When a GUI thread blocked inside `NtUserGetMessage` is redirected to
- * `jumpStub` and later restored, the aborted syscall leaves `RIP = ret` with
- * `RAX = 0` (`FALSE` / `WM_QUIT`), which causes standard `GetMessageW` loops
- * to exit the target process immediately on release.
- */
-function getNtUserGetMessageRetAddr(): bigint | null {
-  if (_ntUserGetMessageRetAddr !== undefined) return _ntUserGetMessageRetAddr;
-  try {
-    const win32u = BigInt(
-      Kernel32Impl.GetModuleHandleW(Buffer.from('win32u.dll\0', 'utf16le')) ??
-        0,
-    );
-    if (win32u === 0n) {
-      return null;
-    }
-    const fn = BigInt(
-      Kernel32Impl.GetProcAddress(win32u, Buffer.from('NtUserGetMessage\0')) ??
-        0,
-    );
-    if (fn === 0n) {
-      _ntUserGetMessageRetAddr = null;
-      return null;
-    }
-    const buf = Buffer.alloc(32);
-    const ok = Kernel32Impl.ReadProcessMemory(
-      Kernel32Impl.GetCurrentProcess(),
-      fn,
-      buf,
-      32,
-      0,
-    );
-    if (!ok) {
-      _ntUserGetMessageRetAddr = null;
-      return null;
-    }
-    for (let i = 0; i <= buf.length - 3; i++) {
-      if (buf[i] === 0x0f && buf[i + 1] === 0x05 && buf[i + 2] === 0xc3) {
-        _ntUserGetMessageRetAddr = fn + BigInt(i + 2);
-        return _ntUserGetMessageRetAddr;
-      }
-    }
-  } catch {
-    // Ignore if win32u or its export stub cannot be inspected.
-  }
-  _ntUserGetMessageRetAddr = null;
-  return null;
-}
 
 export interface NThreadOptions {
   /** Maximum ms to wait for the operation to complete. Default: 5000. */
@@ -338,14 +283,6 @@ export class NThread extends InittableMiddlewareAccessor {
       // Restore the full pre-redirection buffer (GP + control + XMM) so the thread
       // resumes exactly where it was, then let it run.
       this.ctx.copyFrom(this.savedContext);
-      // Returning RAX = 0 from an aborted NtUserGetMessage syscall mimics
-      // WM_QUIT and terminates standard GetMessageW loops; report 1 instead.
-      if (this.ctx.Rax === 0n) {
-        const retAddr = getNtUserGetMessageRetAddr();
-        if (retAddr !== null && this.ctx.Rip === retAddr) {
-          this.ctx.Rax = 1n;
-        }
-      }
       this.applyContext();
     }
     this.resumeAllThread();
