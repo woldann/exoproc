@@ -18,6 +18,23 @@ export {
 } from './pipe-bridge.js';
 export type { PipeBridgeOptions } from './pipe-bridge.js';
 export {
+  createHookBridgeThunk,
+  createHookDispatchThunk,
+  createHookPipeThunk,
+  HOOK_ACTION,
+  HOOK_CALL_ORIG_HEADER_SIZE,
+  HOOK_FRAME_TYPE,
+  HOOK_HIT_HEADER_SIZE,
+  HOOK_ORIG_RESULT_SIZE,
+  HOOK_RESUME_SIZE,
+  HOOK_SUBTYPE,
+} from './hook-bridge.js';
+export type {
+  HookBridgeThunkOptions,
+  HookDispatchThunkOptions,
+  HookPipeThunkOptions,
+} from './hook-bridge.js';
+export {
   installCallThunk,
   installCaptureArgsThunk,
   installCaptureHookThunk,

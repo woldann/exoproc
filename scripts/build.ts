@@ -212,7 +212,7 @@ async function buildAll() {
   }
   removeJsMaps(PACKAGES_DIR);
 
-  buildTests();
+  buildTests(packagePaths);
 
   log.info('All packages and test bundles built successfully.');
 }
@@ -220,7 +220,7 @@ async function buildAll() {
 /**
  * Compiles all test suites into tests/dist/ for fast, pre-bundled test execution.
  */
-function buildTests() {
+function buildTests(packagePaths: string[]) {
   const TESTS_DIR = join(ROOT_DIR, 'tests');
   const DIST_TESTS_DIR = join(TESTS_DIR, 'dist');
 
@@ -247,6 +247,38 @@ function buildTests() {
 
   copyFixtures(TESTS_DIR, DIST_TESTS_DIR);
 
+  // Map every workspace package to its built `dist/` entry so tests never
+  // bundle both `src/` and `dist/` copies of the same module (splitting singletons).
+  const distPaths: Record<string, string[]> = {};
+  for (const pkgPath of packagePaths) {
+    const pkgJsonPath = join(pkgPath, 'package.json');
+    if (!existsSync(pkgJsonPath)) continue;
+    const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+    const pkgName = pkgJson.name as string | undefined;
+    if (!pkgName) continue;
+    const mainRel = (pkgJson.main as string | undefined) ?? './dist/index.js';
+    distPaths[pkgName] = [join(pkgPath, mainRel)];
+    const exportsField = pkgJson.exports as Record<string, unknown> | undefined;
+    if (exportsField && typeof exportsField === 'object') {
+      for (const [sub, target] of Object.entries(exportsField)) {
+        if (sub === '.' || !sub.startsWith('./')) continue;
+        const imp =
+          typeof target === 'string'
+            ? target
+            : typeof target === 'object' && target !== null
+              ? ((target as Record<string, string>).import ??
+                (target as Record<string, string>).default)
+              : undefined;
+        if (imp) {
+          distPaths[`${pkgName}${sub.slice(1)}`] = [join(pkgPath, imp)];
+        }
+      }
+    }
+  }
+  const testTsconfigRaw = JSON.stringify({
+    compilerOptions: { paths: distPaths },
+  });
+
   // Bundle setup.ts
   const setupPath = join(TESTS_DIR, 'setup.ts');
   if (existsSync(setupPath)) {
@@ -259,6 +291,7 @@ function buildTests() {
         join(DIST_TESTS_DIR, 'setup.js'),
         '--target',
         'bun',
+        `--tsconfig-raw=${testTsconfigRaw}`,
       ],
       { stdio: 'inherit' },
     );
@@ -277,7 +310,15 @@ function buildTests() {
 
     spawnSync(
       'bun',
-      ['build', testFile, '--outfile', outPath, '--target', 'bun'],
+      [
+        'build',
+        testFile,
+        '--outfile',
+        outPath,
+        '--target',
+        'bun',
+        `--tsconfig-raw=${testTsconfigRaw}`,
+      ],
       { stdio: 'inherit' },
     );
   }

@@ -73,6 +73,10 @@ export const Kernel32Definitions = {
   },
   GetCurrentThread: { args: [], returns: CType.HANDLE },
   GetCurrentThreadId: { args: [], returns: CType.DWORD },
+  TlsAlloc: { args: [], returns: CType.DWORD },
+  TlsFree: { args: [CType.DWORD], returns: CType.BOOL },
+  TlsGetValue: { args: [CType.DWORD], returns: CType.ptr },
+  TlsSetValue: { args: [CType.DWORD, CType.ptr], returns: CType.BOOL },
   GetThreadId: { args: [CType.HANDLE], returns: CType.DWORD },
   OpenThread: {
     args: [CType.DWORD, CType.BOOL, CType.DWORD],
