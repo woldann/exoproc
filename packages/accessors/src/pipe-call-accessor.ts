@@ -1,10 +1,12 @@
 import {
   MiddlewareAccessor,
   RemoteMemoryAccessor,
+  normalizeType,
   resolveAddress,
   type AddressLike,
   type CCallResult,
   type CFunction,
+  type CTypeOrString,
   type ICallableMemoryAccessor,
   type IMemoryAccessor,
 } from 'bun-xffi';
@@ -26,6 +28,47 @@ function normalizeCallArg(arg: unknown): bigint {
   if (typeof arg === 'number')
     return BigInt.asUintN(64, BigInt(Math.trunc(arg)));
   return BigInt.asUintN(64, BigInt(resolveAddress(arg)));
+}
+
+function convertReturnValue(raw: bigint, returns?: CTypeOrString): CCallResult {
+  const u64 = BigInt.asUintN(64, raw);
+  const type = normalizeType(returns ?? 'ptr');
+  switch (type) {
+    case 'void':
+      return undefined;
+    case 'bool':
+      return u64 !== 0n;
+    case 'i8':
+      return Number(BigInt.asIntN(8, u64));
+    case 'u8':
+      return Number(BigInt.asUintN(8, u64));
+    case 'i16':
+      return Number(BigInt.asIntN(16, u64));
+    case 'u16':
+      return Number(BigInt.asUintN(16, u64));
+    case 'i32':
+      return Number(BigInt.asIntN(32, u64));
+    case 'u32':
+      return Number(BigInt.asUintN(32, u64));
+    case 'i64':
+      return BigInt.asIntN(64, u64);
+    case 'u64':
+      return u64;
+    case 'f32': {
+      const buf = new ArrayBuffer(4);
+      const dv = new DataView(buf);
+      dv.setUint32(0, Number(BigInt.asUintN(32, u64)), true);
+      return dv.getFloat32(0, true);
+    }
+    case 'f64': {
+      const buf = new ArrayBuffer(8);
+      const dv = new DataView(buf);
+      dv.setBigUint64(0, u64, true);
+      return dv.getFloat64(0, true);
+    }
+    default:
+      return Number(u64);
+  }
 }
 
 /**
@@ -83,7 +126,8 @@ export class PipeCallAccessor
   ): Promise<CCallResult> {
     const fnAddr = BigInt.asUintN(64, BigInt(resolveAddress(func)));
     const vals = args.map(normalizeCallArg);
-    return await this.transport.call(fnAddr, vals);
+    const raw = await this.transport.call(fnAddr, vals);
+    return convertReturnValue(raw, func.returns);
   }
 
   /** Closes the backing `RemoteMemoryAccessor` handle if owned by this instance. */

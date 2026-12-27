@@ -9,8 +9,6 @@ import {
   IndirectCallRedirectorAccessor,
   MachineCodePoolMiddleware,
   MarshallingCallableAccessor,
-  MemcmpReadAccessor,
-  MemsetWriteAccessor,
   ScannerMiddleware,
   ThrowingMemoryAccessor,
 } from './middleware-accessor.js';
@@ -60,9 +58,7 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
       redirector,
       bootstrap,
     );
-    const memsetWrite = new MemsetWriteAccessor(machineCodePool, bootstrap);
-    const memcmpRead = new MemcmpReadAccessor(memsetWrite, bootstrap);
-    const scanner = new ScannerMiddleware(memcmpRead, bootstrap);
+    const scanner = new ScannerMiddleware(machineCodePool, bootstrap);
     const marshalling = new MarshallingCallableAccessor(scanner, bootstrap);
 
     this.backend = marshalling;

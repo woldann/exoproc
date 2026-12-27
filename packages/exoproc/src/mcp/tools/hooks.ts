@@ -241,6 +241,29 @@ function getOrCreateInterceptRuntime(
   return rt;
 }
 
+const HOOK_PROXY_METHODS = new Set([
+  'read',
+  'readSync',
+  'write',
+  'writeSync',
+  'alloc',
+  'allocSync',
+  'allocNear',
+  'allocNearSync',
+  'free',
+  'freeSync',
+  'protect',
+  'protectSync',
+  'query',
+  'querySync',
+  'scan',
+  'scanSync',
+  'call',
+  'callSync',
+  'machineCode',
+  'machineCodeSync',
+]);
+
 function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
   const resolveActive = (): IMemoryAccessor => {
     const acc = getActiveContext()?.accessor;
@@ -254,9 +277,19 @@ function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
   return new Proxy({} as IMemoryAccessor, {
     get(_target, prop) {
       if (prop === 'processId') return pid;
-      const acc = resolveActive() as unknown as Record<PropertyKey, unknown>;
-      const val = acc[prop];
-      return typeof val === 'function' ? val.bind(acc) : val;
+      // Only expose real accessor methods so `resolveScope()` probes (e.g.
+      // `getJavaSync`, `isLocal`, `then`) never trigger a locked-context error.
+      if (typeof prop !== 'string' || !HOOK_PROXY_METHODS.has(prop)) {
+        return undefined;
+      }
+      return (...callArgs: unknown[]) => {
+        const acc = resolveActive() as unknown as Record<string, unknown>;
+        const fn = acc[prop];
+        if (typeof fn !== 'function') {
+          throw new Error(`Active hook accessor has no method "${prop}"`);
+        }
+        return (fn as (...a: unknown[]) => unknown).apply(acc, callArgs);
+      };
     },
   });
 }
