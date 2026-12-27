@@ -161,27 +161,77 @@ const benchPlugin: ExoprocPlugin = {
         let jshookHost: Awaited<ReturnType<typeof createAccessor>> | undefined;
 
         try {
-          // 1. Attach latency (3 runs: p50/p95)
+          // 1. Attach latency against a Sleep(1) thread (avoids ping.exe's 1s timer jitter)
           const attachSamples: number[] = [];
-          for (let i = 0; i < 2; i++) {
-            const p = await spawnTarget();
-            const t0 = performance.now();
-            const h = await createAccessor(p.pid, {
-              hostOptions: { timeoutMs: 20000 },
+          const attachProc = await spawnTarget();
+          try {
+            const attachMem = new RemoteMemoryAccessor(attachProc.pid);
+            const sleepAddr = BigInt(resolveAddress(Kernel32Impl.Sleep));
+            const stopBufAddr = BigInt(
+              resolveAddress(await attachMem.alloc(4, null, 0x04)),
+            );
+            await attachMem.write(stopBufAddr, Buffer.alloc(4));
+            const loopSc = cmachinecode({
+              source: `
+                void (*sleepFn)(unsigned int) = (void(*)(unsigned int))0x${sleepAddr.toString(16)}ULL;
+                volatile int *stop = (volatile int*)0x${stopBufAddr.toString(16)}ULL;
+                while (!*stop) sleepFn(1);
+                return 0;
+              `,
+              args: ['ptr'],
+              returns: 'u32',
             });
-            attachSamples.push(performance.now() - t0);
-            await h.deinit();
-            await p.stop();
+            const loopAddr = BigInt(await attachMem.machineCode(loopSc));
+            const attachProcHandle = Kernel32Impl.OpenProcess(
+              0x1f0fff,
+              0,
+              attachProc.pid,
+            );
+            if (!attachProcHandle) {
+              throw new Error('OpenProcess failed for attach target');
+            }
+            const tidBuf = Buffer.alloc(4);
+            const hSleepThread = Kernel32Impl.CreateRemoteThread(
+              attachProcHandle,
+              null,
+              0n,
+              loopAddr,
+              null,
+              0,
+              tidBuf,
+            );
+            if (!hSleepThread) {
+              Kernel32Impl.CloseHandle(attachProcHandle);
+              throw new Error('CreateRemoteThread failed for Sleep(1) loop');
+            }
+            const sleepTid = tidBuf.readUInt32LE(0);
+            try {
+              await new Promise((r) => setTimeout(r, 25));
+              for (let i = 0; i < 5; i++) {
+                const t0 = performance.now();
+                const h = await createAccessor(sleepTid, {
+                  idType: 'thread',
+                  hostOptions: { timeoutMs: 20000 },
+                });
+                attachSamples.push(performance.now() - t0);
+                await h.deinit();
+              }
+            } finally {
+              await attachMem.write(stopBufAddr, Buffer.from([1, 0, 0, 0]));
+              Kernel32Impl.WaitForSingleObject(hSleepThread, 1000);
+              Kernel32Impl.CloseHandle(hSleepThread);
+              Kernel32Impl.CloseHandle(attachProcHandle);
+            }
+          } finally {
+            await attachProc.stop();
           }
 
           const modulesBefore = getModuleNames(proc.pid);
           const ram0 = getRamSnapshot(targetProcHandle, hostProc);
 
-          const tAttach0 = performance.now();
           nthreadHost = await createAccessor(proc.pid, {
             hostOptions: { timeoutMs: 20000 },
           });
-          attachSamples.push(performance.now() - tAttach0);
           const ramAfterAttach = getRamSnapshot(targetProcHandle, hostProc);
 
           // 2. Raw ReadProcessMemory / WriteProcessMemory latency (p50/p95)
