@@ -85,9 +85,18 @@ function createDebugCounter() {
   };
 }
 
-function median(values: number[]): number {
+function percentile(values: number[], p: number): number {
+  if (values.length === 0) return 0;
   const s = [...values].sort((a, b) => a - b);
-  return s[Math.floor(s.length / 2)] ?? 0;
+  const idx = Math.min(s.length - 1, Math.floor((p / 100) * s.length));
+  return s[idx] ?? 0;
+}
+
+function dist(values: number[], digits = 1) {
+  return {
+    p50: Number(percentile(values, 50).toFixed(digits)),
+    p95: Number(percentile(values, 95).toFixed(digits)),
+  };
 }
 
 async function main() {
@@ -102,21 +111,37 @@ async function main() {
   let jshookHost: HostAccessor | undefined;
 
   try {
+    // 1. Attach latency (3 runs: p50/p95)
+    const attachSamples: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      const p = new DummyProcess();
+      const t0 = performance.now();
+      const h = await createAccessor(p.pid, {
+        hostOptions: { timeoutMs: 20000 },
+      });
+      attachSamples.push(performance.now() - t0);
+      await h.deinit();
+      await p.stop();
+    }
+
     const modulesBefore = getModuleNames(proc.pid);
     const ram0 = getRamSnapshot(targetProcHandle, hostProc);
 
-    // 1. Cold attach (IndirectNThreadHostAccessor via createAccessor)
     const tAttach0 = performance.now();
     nthreadHost = await createAccessor(proc.pid, {
       hostOptions: { timeoutMs: 20000 },
     });
     const attachMs = performance.now() - tAttach0;
+    attachSamples.push(attachMs);
     const ramAfterAttach = getRamSnapshot(targetProcHandle, hostProc);
 
-    // 2. Raw ReadProcessMemory / WriteProcessMemory latency
+    // 2. Raw ReadProcessMemory / WriteProcessMemory latency (p50/p95)
     const rawMem = new RemoteMemoryAccessor(proc.pid);
-    const rwResults: Array<{ size: number; readUs: number; writeUs: number }> =
-      [];
+    const rwResults: Array<{
+      sizeBytes: number;
+      readUs: { p50: number; p95: number };
+      writeUs: { p50: number; p95: number };
+    }> = [];
     for (const size of [8, 64, 4096]) {
       const addr = await rawMem.alloc(size);
       const payload = Buffer.alloc(size, 0x42);
@@ -133,9 +158,9 @@ async function main() {
       }
       await rawMem.free(addr);
       rwResults.push({
-        size,
-        readUs: median(readTimes),
-        writeUs: median(writeTimes),
+        sizeBytes: size,
+        readUs: dist(readTimes),
+        writeUs: dist(writeTimes),
       });
     }
 
@@ -164,17 +189,15 @@ async function main() {
     const pipeInitMs = performance.now() - tPipeInit0;
     const pipeInitOps = dbg.snapshot();
 
-    dbg.reset();
     const tP0 = performance.now();
     for (let i = 0; i < callIters; i++) {
       await pipeCall.call(Kernel32Impl.GetCurrentProcessId);
     }
     const pMs = performance.now() - tP0;
-    const pipeCallOps = dbg.snapshot();
     await pipeCall.closeLoop();
     pipeCall = undefined;
 
-    // 4. Native C detour (MinHook + TinyCC, zero IPC)
+    // 4. Native C detour (MinHook + TinyCC, zero IPC) — compileMs separated from installMs
     const addSc = cmachinecode({
       source: 'return arg0 + arg1;',
       args: ['i32', 'i32'],
@@ -217,8 +240,11 @@ async function main() {
     const minhook = new MinHook(proc.pid);
     const ramBeforeNativeHook = getRamSnapshot(targetProcHandle, hostProc);
     dbg.reset();
-    const tMhInstall0 = performance.now();
+    const tCreate0 = performance.now();
     const mhHook = await minhook.create(nthreadHost, addFn);
+    const mhCreateMs = performance.now() - tCreate0;
+
+    const tCompile0 = performance.now();
     const detourSc = cmachinecode({
       source: `
         int (*orig)(int, int) = (int(*)(int, int))0x${mhHook.trampoline.toBigInt().toString(16)}ULL;
@@ -227,6 +253,9 @@ async function main() {
       args: ['i32', 'i32'],
       returns: 'i32',
     });
+    const mhCompileMs = performance.now() - tCompile0;
+
+    const tEnable0 = performance.now();
     const detourAddr = BigInt(await nthreadHost.machineCode(detourSc));
     await mhHook.enable(
       createCFunction(
@@ -238,7 +267,7 @@ async function main() {
         'detour',
       ),
     );
-    const mhInstallMs = performance.now() - tMhInstall0;
+    const mhEnableMs = performance.now() - tEnable0;
     const nativeHookInstallOps = dbg.snapshot();
     const ramAfterNativeHook = getRamSnapshot(targetProcHandle, hostProc);
 
@@ -349,11 +378,9 @@ async function main() {
       const jshook2InstallOps = dbg.snapshot();
       const stats2 = reg.stats();
 
-      dbg.reset();
       const warm = await invokeAdd(1, 2);
       const warmArgs = lastArgs.map(String);
       const warmOrig = String(lastOrig);
-      const jshook1HitOps = dbg.snapshot();
 
       hitTimes.length = 0;
       const jsIters = 50;
@@ -375,14 +402,11 @@ async function main() {
       console.log(
         JSON.stringify(
           {
-            platform: process.platform,
-            attachMs: Number(attachMs.toFixed(2)),
+            tool: 'exoproc',
+            env: `${process.platform}-x64`,
+            attachMs: dist(attachSamples, 2),
             pipeLoopInitMs: Number(pipeInitMs.toFixed(2)),
-            rw: rwResults.map((r) => ({
-              sizeBytes: r.size,
-              readMedianUs: Number(r.readUs.toFixed(1)),
-              writeMedianUs: Number(r.writeUs.toFixed(1)),
-            })),
+            rw: rwResults,
             remoteCalls100x: {
               createRemoteThreadMsPerCall: Number(
                 (crtMs / callIters).toFixed(3),
@@ -393,7 +417,12 @@ async function main() {
               pipeVsCrtSpeedup: Number((crtMs / pMs).toFixed(2)),
             },
             nativeHook100kCalls: {
-              installMs: Number(mhInstallMs.toFixed(2)),
+              createMs: Number(mhCreateMs.toFixed(2)),
+              compileMs: Number(mhCompileMs.toFixed(2)),
+              enableMs: Number(mhEnableMs.toFixed(2)),
+              installWithoutCompileMs: Number(
+                (mhCreateMs + mhEnableMs).toFixed(2),
+              ),
               baselineMs: Number(baseMs.toFixed(2)),
               detourMs: Number(mhMs.toFixed(2)),
               overheadNsPerCall: Number(
@@ -408,7 +437,9 @@ async function main() {
               origResult: warmOrig,
               finalResult: warm,
               expectedFinal: 103,
-              medianCallbackUs: Number(median(hitTimes).toFixed(1)),
+              callbackUs: dist(hitTimes, 1),
+              ipcNote:
+                'Out-of-process NamedPipe (getOriginalArgs + callOriginal + resume); bypasses DebugMemoryAccessor',
             },
             thunkRegistry: {
               after1Hook: stats1,
@@ -427,14 +458,16 @@ async function main() {
             debugAccessorOpCounts: {
               nthread100xCalls: nthreadCallOps,
               pipeLoopInit: pipeInitOps,
-              pipeLoop100xCalls: pipeCallOps,
+              pipeLoop100xCalls: {
+                transport: 'NamedPipe',
+                rpcCalls: callIters,
+              },
               nativeMinHookInstall: nativeHookInstallOps,
               jsHook1Install: jshook1InstallOps,
               jsHook2Install: jshook2InstallOps,
-              jsHook1HitCallback: jshook1HitOps,
             },
-            extraDllsLoaded: addedModules.length,
-            addedDllNames: addedModules,
+            extraModulesLoaded: addedModules.length,
+            addedModuleNames: addedModules,
           },
           null,
           2,

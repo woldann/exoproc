@@ -1,22 +1,24 @@
 # Exoproc Benchmarks
 
-Reproducible benchmarks measuring latency, target/host RAM deltas (`Process.getMemoryInfo()`), injected DLL count, `ThunkRegistry` bytes, and `DebugMemoryAccessor` operation counts.
+Reproducible benchmarks measuring latency (`p50`/`p95`), target/host RAM deltas (`Process.getMemoryInfo()` / `/proc/<pid>/status`), loaded module count, `ThunkRegistry` bytes, and `DebugMemoryAccessor` operation counts.
 
-## Run
+## Run Exoproc Benchmark
 
 ```bash
 bun run build
 bun run bench
 ```
 
-## What `bench-exoproc.ts` measures
+## Run Frida Benchmark (optional)
 
-- Cold attach (`createAccessor` / `IndirectNThreadHostAccessor`)
-- Raw `read` / `write` median latency (8 B, 64 B, 4 KB)
-- Remote call throughput (100× `GetCurrentProcessId`): `CreateRemoteThread` vs `NThread` vs `PipeCallLoopAccessor`
-- Native C detour overhead (100,000× `add(i, 7)` via `MinHook` + TinyCC, zero IPC)
-- JS hook over shared NamedPipe (`exoproc-hooks` `DetourInterceptManager`) — verified return value + median callback latency
-- Target & host RAM delta (`WorkingSetSize`, `PrivateUsage`) and loaded DLL count (`ToolhelpSnapshot`)
-- Exact `DebugMemoryAccessor` operation counts per phase (`read`, `write`, `alloc`, `free`, `query`, `protect`, `call`)
+```bash
+python3 -m venv /tmp/frida-venv
+/tmp/frida-venv/bin/pip install frida frida-tools
+/tmp/frida-venv/bin/python benchmarks/bench-frida.py
+```
 
-> Run on native Windows x64 for publishable numbers.
+## Notes
+
+- For publishable numbers, run both on native Windows x64 rather than comparing Linux native Frida against Wine.
+- Exoproc injects **zero DLLs** and **no JS runtime** into the target process; native C detours run in-process (zero IPC), while `jshook` runs out-of-process over a shared NamedPipe.
+- Frida injects `frida-agent` (QuickJS/V8) into the target process, so in-process JS hook throughput is fast while target RAM delta and mapped agent footprint are larger.
