@@ -175,26 +175,26 @@ export function createCFunction(
       (typeof (activeCtx.accessor as any).call === 'function' ||
         typeof (activeCtx.accessor as any).callSync === 'function')
     ) {
-      const { accessor, isSync } = activeCtx;
+      const { accessor } = activeCtx;
       const hasStringArgs =
         cstringIndices.some((idx) => typeof argsList[idx] === 'string') ||
         cwstringIndices.some((idx) => typeof argsList[idx] === 'string');
 
-      if (isSync) {
-        if (
-          hasStringArgs &&
-          typeof (accessor as any).allocSync === 'function' &&
-          typeof (accessor as any).writeSync === 'function'
-        ) {
-          return executeInCall(activeCtx, () => {
+      if (
+        hasStringArgs &&
+        typeof accessor.alloc === 'function' &&
+        typeof accessor.write === 'function'
+      ) {
+        return executeInCall(activeCtx, () =>
+          (async () => {
             const tempAddrs: AddressLike[] = [];
             const callArgs = [...argsList];
             try {
               for (const idx of cstringIndices) {
                 if (typeof callArgs[idx] === 'string') {
                   const buf = Buffer.from(callArgs[idx] + '\0', 'utf8');
-                  const addr = (accessor as any).allocSync(buf.length);
-                  (accessor as any).writeSync(addr, buf);
+                  const addr = await accessor.alloc(buf.length);
+                  await accessor.write(addr, buf);
                   tempAddrs.push(addr);
                   callArgs[idx] = addr;
                 }
@@ -202,96 +202,38 @@ export function createCFunction(
               for (const idx of cwstringIndices) {
                 if (typeof callArgs[idx] === 'string') {
                   const buf = Buffer.from(callArgs[idx] + '\0', 'utf16le');
-                  const addr = (accessor as any).allocSync(buf.length);
-                  (accessor as any).writeSync(addr, buf);
+                  const addr = await accessor.alloc(buf.length);
+                  await accessor.write(addr, buf);
                   tempAddrs.push(addr);
                   callArgs[idx] = addr;
                 }
               }
+              if (typeof (accessor as any).call === 'function') {
+                return await (accessor as any).call(wrapper, ...callArgs);
+              }
               if (typeof (accessor as any).callSync === 'function') {
                 return (accessor as any).callSync(wrapper, ...callArgs);
               }
-              if (typeof (accessor as any).call === 'function') {
-                return (accessor as any).call(wrapper, ...callArgs);
-              }
             } finally {
               for (const addr of tempAddrs) {
-                if (typeof (accessor as any).freeSync === 'function') {
-                  try {
-                    (accessor as any).freeSync(addr);
-                  } catch {}
+                if (typeof accessor.free === 'function') {
+                  await accessor.free(addr).catch(() => {});
                 }
               }
             }
-          });
-        }
+          })(),
+        );
+      }
 
-        if (typeof (accessor as any).callSync === 'function') {
-          return executeInCall(activeCtx, () =>
-            (accessor as any).callSync(wrapper, ...argsList),
-          );
-        }
-        if (typeof (accessor as any).call === 'function') {
-          return executeInCall(activeCtx, () =>
-            (accessor as any).call(wrapper, ...argsList),
-          );
-        }
-      } else {
-        if (
-          hasStringArgs &&
-          typeof accessor.alloc === 'function' &&
-          typeof accessor.write === 'function'
-        ) {
-          return executeInCall(activeCtx, () =>
-            (async () => {
-              const tempAddrs: AddressLike[] = [];
-              const callArgs = [...argsList];
-              try {
-                for (const idx of cstringIndices) {
-                  if (typeof callArgs[idx] === 'string') {
-                    const buf = Buffer.from(callArgs[idx] + '\0', 'utf8');
-                    const addr = await accessor.alloc(buf.length);
-                    await accessor.write(addr, buf);
-                    tempAddrs.push(addr);
-                    callArgs[idx] = addr;
-                  }
-                }
-                for (const idx of cwstringIndices) {
-                  if (typeof callArgs[idx] === 'string') {
-                    const buf = Buffer.from(callArgs[idx] + '\0', 'utf16le');
-                    const addr = await accessor.alloc(buf.length);
-                    await accessor.write(addr, buf);
-                    tempAddrs.push(addr);
-                    callArgs[idx] = addr;
-                  }
-                }
-                if (typeof (accessor as any).call === 'function') {
-                  return await (accessor as any).call(wrapper, ...callArgs);
-                }
-                if (typeof (accessor as any).callSync === 'function') {
-                  return (accessor as any).callSync(wrapper, ...callArgs);
-                }
-              } finally {
-                for (const addr of tempAddrs) {
-                  if (typeof accessor.free === 'function') {
-                    await accessor.free(addr).catch(() => {});
-                  }
-                }
-              }
-            })(),
-          );
-        }
-
-        if (typeof (accessor as any).call === 'function') {
-          return executeInCall(activeCtx, () =>
-            (accessor as any).call(wrapper, ...argsList),
-          );
-        }
-        if (typeof (accessor as any).callSync === 'function') {
-          return executeInCall(activeCtx, () =>
-            (accessor as any).callSync(wrapper, ...argsList),
-          );
-        }
+      if (typeof (accessor as any).call === 'function') {
+        return executeInCall(activeCtx, () =>
+          (accessor as any).call(wrapper, ...argsList),
+        );
+      }
+      if (typeof (accessor as any).callSync === 'function') {
+        return executeInCall(activeCtx, () =>
+          (accessor as any).callSync(wrapper, ...argsList),
+        );
       }
     }
     for (let i = 0; i < cstringIndices.length; i++) {

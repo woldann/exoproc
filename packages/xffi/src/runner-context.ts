@@ -29,13 +29,11 @@ export function resolveScope(
 export interface AccessorContext {
   readonly accessor: IMemoryAccessor;
   readonly arena?: IStructArena;
-  readonly isSync?: boolean;
   readonly inCall?: boolean;
   readonly preferUnicode?: boolean;
 }
 
 let accessorStorage: AsyncLocalStorage<AccessorContext> | undefined;
-let currentSyncContext: AccessorContext | null = null;
 
 function getStorage(): AsyncLocalStorage<AccessorContext> {
   if (!accessorStorage) {
@@ -49,14 +47,14 @@ function getStorage(): AsyncLocalStorage<AccessorContext> {
  * or `undefined` if no ambient accessor scope is active.
  */
 export function getActiveAccessor(): IMemoryAccessor | undefined {
-  return (accessorStorage?.getStore() ?? currentSyncContext)?.accessor;
+  return accessorStorage?.getStore()?.accessor;
 }
 
 /**
  * Returns the active AccessorContext if one is currently bound.
  */
 export function getActiveContext(): AccessorContext | undefined {
-  return accessorStorage?.getStore() ?? currentSyncContext ?? undefined;
+  return accessorStorage?.getStore();
 }
 
 /**
@@ -65,7 +63,7 @@ export function getActiveContext(): AccessorContext | undefined {
  */
 export function getActiveArena(): IStructArena | undefined {
   return (
-    (accessorStorage?.getStore() ?? currentSyncContext)?.arena ??
+    accessorStorage?.getStore()?.arena ??
     getActiveAccessor()?.getStructArena?.()
   );
 }
@@ -89,20 +87,14 @@ export async function runOn<T>(
   }
 
   const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
-  const isSync = Boolean(options.sync);
   const arena = await accessor.ensureStructArena?.();
   const ctx: AccessorContext = {
     accessor,
     arena,
-    isSync,
     inCall: false,
     preferUnicode,
   };
   const scope = resolveScope(accessor, options);
-  const prevSync = currentSyncContext;
-  if (isSync) {
-    currentSyncContext = ctx;
-  }
 
   if (options.timeoutMs && options.timeoutMs > 0) {
     const taskPromise = getStorage().run(ctx, async () => fn(scope));
@@ -120,17 +112,12 @@ export async function runOn<T>(
       return await Promise.race([taskPromise, timeoutPromise]);
     } finally {
       if (timer) clearTimeout(timer);
-      if (isSync) currentSyncContext = prevSync;
     }
   }
 
-  try {
-    return await getStorage().run(ctx, async () => {
-      return await fn(scope);
-    });
-  } finally {
-    if (isSync) currentSyncContext = prevSync;
-  }
+  return await getStorage().run(ctx, async () => {
+    return await fn(scope);
+  });
 }
 
 /**
@@ -207,11 +194,10 @@ export async function execute<T = unknown>(
 export function runWithAccessor<T>(
   accessor: IMemoryAccessor,
   fn: () => Promise<T> | T,
-  options: { sync?: boolean; preferUnicode?: boolean } = {},
+  options: { preferUnicode?: boolean } = {},
 ): Promise<T> | T {
   const ctx: AccessorContext = {
     accessor,
-    isSync: Boolean(options.sync),
     inCall: false,
     preferUnicode: options.preferUnicode ?? true,
   };
@@ -225,15 +211,5 @@ export function runWithAccessor<T>(
  */
 export function executeInCall<T>(ctx: AccessorContext, fn: () => T): T {
   const callCtx: AccessorContext = { ...ctx, inCall: true };
-  if (ctx.isSync) {
-    const prev = currentSyncContext;
-    currentSyncContext = callCtx;
-    try {
-      return getStorage().run(callCtx, fn);
-    } finally {
-      currentSyncContext = prev;
-    }
-  } else {
-    return getStorage().run(callCtx, fn);
-  }
+  return getStorage().run(callCtx, fn);
 }

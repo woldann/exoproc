@@ -154,19 +154,6 @@ export function debugReadBefore(
 export function debugReadAfter(result: Buffer): void {
   debugLog.debug(`read returned ${formatResultDetail(result)}`);
 }
-export function debugReadSyncBefore(
-  backendName: string,
-  address: any,
-  size: number,
-  offset: number,
-): void {
-  debugLog.debug(
-    `readSync(address=${formatAddr(address)}, size=${size}, offset=${offset}) forwarding to ${backendName}`,
-  );
-}
-export function debugReadSyncAfter(result: Buffer): void {
-  debugLog.debug(`readSync returned ${formatResultDetail(result)}`);
-}
 
 // WRITE
 export function debugWriteBefore(
@@ -182,20 +169,6 @@ export function debugWriteBefore(
 }
 export function debugWriteAfter(result: number): void {
   debugLog.debug(`write returned ${result} bytes written`);
-}
-export function debugWriteSyncBefore(
-  backendName: string,
-  address: any,
-  data: any,
-  offset: number,
-): void {
-  const dataDetail = formatResultDetail(data);
-  debugLog.debug(
-    `writeSync(address=${formatAddr(address)}, data=${dataDetail}, offset=${offset}) forwarding to ${backendName}`,
-  );
-}
-export function debugWriteSyncAfter(result: number): void {
-  debugLog.debug(`writeSync returned ${result} bytes written`);
 }
 
 // ALLOC
@@ -219,26 +192,6 @@ export function debugAllocBefore(
 export function debugAllocAfter(result: any): void {
   debugLog.debug(`alloc returned address ${formatAddr(result)}`);
 }
-export function debugAllocSyncBefore(
-  backendName: string,
-  size: number,
-  address: any,
-  protection: any,
-  allocationType: any,
-): void {
-  const protStr =
-    protection !== undefined ? formatResultDetail(protection) : 'undefined';
-  const allocTypeStr =
-    allocationType !== undefined
-      ? formatResultDetail(allocationType)
-      : 'undefined';
-  debugLog.debug(
-    `allocSync(size=0x${size.toString(16)} (dec: ${size}), address=${formatAddr(address)}, protection=${protStr}, allocationType=${allocTypeStr}) forwarding to ${backendName}`,
-  );
-}
-export function debugAllocSyncAfter(result: any): void {
-  debugLog.debug(`allocSync returned address ${formatAddr(result)}`);
-}
 
 // FREE
 export function debugFreeBefore(
@@ -255,21 +208,6 @@ export function debugFreeBefore(
 }
 export function debugFreeAfter(result: boolean): void {
   debugLog.debug(`free returned ${result}`);
-}
-export function debugFreeSyncBefore(
-  backendName: string,
-  address: any,
-  size: number,
-  freeType: any,
-): void {
-  const freeTypeStr =
-    freeType !== undefined ? formatResultDetail(freeType) : 'undefined';
-  debugLog.debug(
-    `freeSync(address=${formatAddr(address)}, size=0x${size.toString(16)} (dec: ${size}), freeType=${freeTypeStr}) forwarding to ${backendName}`,
-  );
-}
-export function debugFreeSyncAfter(result: boolean): void {
-  debugLog.debug(`freeSync returned ${result}`);
 }
 
 // PROTECT
@@ -290,23 +228,6 @@ export function debugProtectAfter(result: any): void {
     `protect returned old protection: ${formatResultDetail(result)}`,
   );
 }
-export function debugProtectSyncBefore(
-  backendName: string,
-  address: any,
-  size: number,
-  newProtect: any,
-): void {
-  const protStr =
-    newProtect !== undefined ? formatResultDetail(newProtect) : 'undefined';
-  debugLog.debug(
-    `protectSync(address=${formatAddr(address)}, size=0x${size.toString(16)} (dec: ${size}), newProtect=${protStr}) forwarding to ${backendName}`,
-  );
-}
-export function debugProtectSyncAfter(result: any): void {
-  debugLog.debug(
-    `protectSync returned old protection: ${formatResultDetail(result)}`,
-  );
-}
 
 // QUERY
 export function debugQueryBefore(backendName: string, address: any): void {
@@ -317,16 +238,6 @@ export function debugQueryBefore(backendName: string, address: any): void {
 export function debugQueryAfter(result: any): void {
   debugLog.debug(
     `query returned region base=${formatAddr(result.BaseAddress)}, size=0x${result.RegionSize.toString(16)} (state=${formatResultDetail(result.State)}, protect=${formatResultDetail(result.Protect)}, type=${formatResultDetail(result.Type)})`,
-  );
-}
-export function debugQuerySyncBefore(backendName: string, address: any): void {
-  debugLog.debug(
-    `querySync(address=${formatAddr(address)}) forwarding to ${backendName}`,
-  );
-}
-export function debugQuerySyncAfter(result: any): void {
-  debugLog.debug(
-    `querySync returned region base=${formatAddr(result.BaseAddress)}, size=0x${result.RegionSize.toString(16)} (state=${formatResultDetail(result.State)}, protect=${formatResultDetail(result.Protect)}, type=${formatResultDetail(result.Type)})`,
   );
 }
 
@@ -343,18 +254,6 @@ export function debugCallBefore(
 export function debugCallAfter(result: any): void {
   debugLog.debug(`call returned ${formatResultDetail(result)}`);
 }
-export function debugCallSyncBefore(
-  backendName: string,
-  func: any,
-  args: any[],
-): void {
-  debugLog.debug(
-    `callSync(func=${getFunctionName(func)}, args=[${args.map((a) => formatResultDetail(a)).join(', ')}]) forwarding to ${backendName}`,
-  );
-}
-export function debugCallSyncAfter(result: any): void {
-  debugLog.debug(`callSync returned ${formatResultDetail(result)}`);
-}
 
 // MACHINECODE
 export function debugMachineCodeBefore(
@@ -365,15 +264,6 @@ export function debugMachineCodeBefore(
 }
 export function debugMachineCodeAfter(result: number): void {
   debugLog.debug(`machineCode returned address ${formatAddr(result)}`);
-}
-export function debugMachineCodeSyncBefore(
-  backendName: string,
-  size: number,
-): void {
-  debugLog.debug(`machineCodeSync(size=${size}) forwarding to ${backendName}`);
-}
-export function debugMachineCodeSyncAfter(result: number): void {
-  debugLog.debug(`machineCodeSync returned address ${formatAddr(result)}`);
 }
 
 // SCAN
@@ -390,19 +280,6 @@ export function debugScanBefore(
 export function debugScanAfter(hitCount: number): void {
   debugLog.debug(`scan completed yielding ${hitCount} hit(s)`);
 }
-export function debugScanSyncBefore(
-  backendName: string,
-  address: any,
-  size: number,
-  pattern: string,
-): void {
-  debugLog.debug(
-    `scanSync(address=${formatAddr(address)}, size=${size}, pattern="${pattern}") forwarding to ${backendName}`,
-  );
-}
-export function debugScanSyncAfter(hitCount: number): void {
-  debugLog.debug(`scanSync completed yielding ${hitCount} hit(s)`);
-}
 
 // DEDICATED LOGGING RUNNERS WITH CALLBACKS
 export async function debugRead(
@@ -417,18 +294,6 @@ export async function debugRead(
   debugReadAfter(res);
   return res;
 }
-export function debugReadSync(
-  backendName: string,
-  address: any,
-  size: number,
-  offset: number,
-  fn: () => Buffer,
-): Buffer {
-  debugReadSyncBefore(backendName, address, size, offset);
-  const res = fn();
-  debugReadSyncAfter(res);
-  return res;
-}
 
 export async function debugWrite(
   backendName: string,
@@ -440,18 +305,6 @@ export async function debugWrite(
   debugWriteBefore(backendName, address, data, offset);
   const res = await fn();
   debugWriteAfter(res);
-  return res;
-}
-export function debugWriteSync(
-  backendName: string,
-  address: any,
-  data: any,
-  offset: number,
-  fn: () => number,
-): number {
-  debugWriteSyncBefore(backendName, address, data, offset);
-  const res = fn();
-  debugWriteSyncAfter(res);
   return res;
 }
 
@@ -468,19 +321,6 @@ export async function debugAlloc(
   debugAllocAfter(res);
   return res;
 }
-export function debugAllocSync(
-  backendName: string,
-  size: number,
-  address: any,
-  protection: any,
-  allocationType: any,
-  fn: () => any,
-): any {
-  debugAllocSyncBefore(backendName, size, address, protection, allocationType);
-  const res = fn();
-  debugAllocSyncAfter(res);
-  return res;
-}
 
 export async function debugFree(
   backendName: string,
@@ -492,18 +332,6 @@ export async function debugFree(
   debugFreeBefore(backendName, address, size, freeType);
   const res = await fn();
   debugFreeAfter(res);
-  return res;
-}
-export function debugFreeSync(
-  backendName: string,
-  address: any,
-  size: number,
-  freeType: any,
-  fn: () => boolean,
-): boolean {
-  debugFreeSyncBefore(backendName, address, size, freeType);
-  const res = fn();
-  debugFreeSyncAfter(res);
   return res;
 }
 
@@ -519,18 +347,6 @@ export async function debugProtect(
   debugProtectAfter(res);
   return res;
 }
-export function debugProtectSync(
-  backendName: string,
-  address: any,
-  size: number,
-  newProtect: any,
-  fn: () => any,
-): any {
-  debugProtectSyncBefore(backendName, address, size, newProtect);
-  const res = fn();
-  debugProtectSyncAfter(res);
-  return res;
-}
 
 export async function debugQuery(
   backendName: string,
@@ -540,16 +356,6 @@ export async function debugQuery(
   debugQueryBefore(backendName, address);
   const res = await fn();
   debugQueryAfter(res);
-  return res;
-}
-export function debugQuerySync(
-  backendName: string,
-  address: any,
-  fn: () => any,
-): any {
-  debugQuerySyncBefore(backendName, address);
-  const res = fn();
-  debugQuerySyncAfter(res);
   return res;
 }
 
@@ -564,17 +370,6 @@ export async function debugCall(
   debugCallAfter(res);
   return res;
 }
-export function debugCallSync(
-  backendName: string,
-  func: any,
-  args: any[],
-  fn: () => any,
-): any {
-  debugCallSyncBefore(backendName, func, args);
-  const res = fn();
-  debugCallSyncAfter(res);
-  return res;
-}
 
 export async function debugMachineCode(
   backendName: string,
@@ -584,16 +379,6 @@ export async function debugMachineCode(
   debugMachineCodeBefore(backendName, size);
   const res = await fn();
   debugMachineCodeAfter(res);
-  return res;
-}
-export function debugMachineCodeSync(
-  backendName: string,
-  size: number,
-  fn: () => number,
-): number {
-  debugMachineCodeSyncBefore(backendName, size);
-  const res = fn();
-  debugMachineCodeSyncAfter(res);
   return res;
 }
 
@@ -612,20 +397,4 @@ export async function* debugScan(
     yield hit;
   }
   debugScanAfter(count);
-}
-export function* debugScanSync(
-  backendName: string,
-  address: any,
-  size: number,
-  pattern: any,
-  fn: () => Generator<any>,
-): Generator<any> {
-  const patStr = typeof pattern === 'string' ? pattern : pattern.pattern;
-  debugScanSyncBefore(backendName, address, size, patStr);
-  let count = 0;
-  for (const hit of fn()) {
-    count++;
-    yield hit;
-  }
-  debugScanSyncAfter(count);
 }

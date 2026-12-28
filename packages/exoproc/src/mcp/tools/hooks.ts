@@ -217,25 +217,15 @@ function getOrCreateInterceptRuntime(
 
 const HOOK_PROXY_METHODS = new Set([
   'read',
-  'readSync',
   'write',
-  'writeSync',
   'alloc',
-  'allocSync',
   'allocNear',
-  'allocNearSync',
   'free',
-  'freeSync',
   'protect',
-  'protectSync',
   'query',
-  'querySync',
   'scan',
-  'scanSync',
   'call',
-  'callSync',
   'machineCode',
-  'machineCodeSync',
 ]);
 
 function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
@@ -543,19 +533,16 @@ export async function installHook(options: InstallHookOptions): Promise<{
       rawHandler,
     );
     handlerFn = async (ctx) =>
-      await runWithAccessor(
-        ctx.memory as HostAccessor,
-        () =>
-          compiled(
-            ctx.args,
-            ctx.tid,
-            ctx.hookId,
-            ctx.memory,
-            ctx.callOriginal,
-            state,
-            ...scopeValues,
-          ),
-        { sync: false },
+      await runWithAccessor(ctx.memory as HostAccessor, () =>
+        compiled(
+          ctx.args,
+          ctx.tid,
+          ctx.hookId,
+          ctx.memory,
+          ctx.callOriginal,
+          state,
+          ...scopeValues,
+        ),
       );
   }
   const targetFn = createCFunction(

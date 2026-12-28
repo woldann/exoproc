@@ -27,7 +27,6 @@ import {
   compileStruct,
   resolveAddress,
   readString,
-  readStringSync,
 } from '../ffi.js';
 import { CType } from '../types.js';
 import { cdefines } from '../cdefine.js';
@@ -534,7 +533,6 @@ export function createScope(
 ): RunnerScope {
   const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
   const userGlobals = (options.globals || {}) as Record<string, any>;
-  const isSync = Boolean(options.sync);
 
   // Formatted print function
   const printFn =
@@ -591,37 +589,19 @@ export function createScope(
     memory: accessor,
     accessor,
     alloc: (size: number, protection?: number, address?: unknown) =>
-      isSync && typeof accAny.allocSync === 'function'
-        ? accAny.allocSync(size, protection, address)
-        : accessor.alloc(size, protection as any, address as any),
+      accessor.alloc(size, protection as any, address as any),
     allocNear: (target: unknown, size: number, opts?: any) =>
-      isSync && typeof accAny.allocNearSync === 'function'
-        ? accAny.allocNearSync(target, size, opts)
-        : accessor.allocNear(target as any, size, opts),
+      accessor.allocNear(target as any, size, opts),
     free: (address: unknown, size?: number, freeType?: any) =>
-      isSync && typeof accAny.freeSync === 'function'
-        ? accAny.freeSync(address, size, freeType)
-        : accessor.free(address as any, size, freeType),
+      accessor.free(address as any, size, freeType),
     read: (address: unknown, size: number, offset?: number) =>
-      isSync && typeof accAny.readSync === 'function'
-        ? accAny.readSync(address, size, offset)
-        : accessor.read(address as any, size, offset),
+      accessor.read(address as any, size, offset),
     write: (address: unknown, data: Buffer | Uint8Array, offset?: number) =>
-      isSync && typeof accAny.writeSync === 'function'
-        ? accAny.writeSync(address, data, offset)
-        : accessor.write(address as any, data, offset),
+      accessor.write(address as any, data, offset),
     protect: (address: unknown, size: number, newProtect: number) =>
-      isSync && typeof accAny.protectSync === 'function'
-        ? accAny.protectSync(address, size, newProtect)
-        : accessor.protect(address as any, size, newProtect as any),
-    query: (address: unknown) =>
-      isSync && typeof accAny.querySync === 'function'
-        ? accAny.querySync(address)
-        : accessor.query(address as any),
-    scan: (...scanArgs: any[]) =>
-      isSync && typeof accAny.scanSync === 'function'
-        ? accAny.scanSync(...scanArgs)
-        : (accessor.scan as any)(...scanArgs),
+      accessor.protect(address as any, size, newProtect as any),
+    query: (address: unknown) => accessor.query(address as any),
+    scan: (...scanArgs: any[]) => (accessor.scan as any)(...scanArgs),
     readString: (
       address: unknown,
       opts?:
@@ -637,9 +617,7 @@ export function createScope(
           : typeof opts === 'number'
             ? { size: opts, encoding: defaultEnc, accessor }
             : { encoding: defaultEnc, ...opts, accessor };
-      return isSync && typeof accAny.readSync === 'function'
-        ? readStringSync(address as any, normalizedOpts as any)
-        : readString(address as any, normalizedOpts);
+      return readString(address as any, normalizedOpts);
     },
     writeString: (
       address: unknown,
@@ -647,9 +625,7 @@ export function createScope(
       encoding: 'utf8' | 'utf16le' = preferUnicode ? 'utf16le' : 'utf8',
     ) => {
       const buf = Buffer.from(String(str) + '\0', encoding);
-      return isSync && typeof accAny.writeSync === 'function'
-        ? accAny.writeSync(address, buf)
-        : accessor.write(address as any, buf);
+      return accessor.write(address as any, buf);
     },
     sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
     // 6. Win32 libraries & namespace
@@ -662,10 +638,7 @@ export function createScope(
       warn: printFn,
       info: printFn,
     },
-    call: (fn: any, ...args: any[]) =>
-      isSync && typeof accAny.callSync === 'function'
-        ? accAny.callSync(fn, ...args)
-        : accAny.call?.(fn, ...args),
+    call: (fn: any, ...args: any[]) => accAny.call?.(fn, ...args),
   };
 
   // 7. Populate baseScope with flat win32 symbols
