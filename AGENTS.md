@@ -11,7 +11,7 @@ It connects AI coding agents (Claude Code, Cursor, Windsurf, Claude Desktop, Ant
 **Current primary deliverables:**
 
 1. **Unified CLI & MCP Server (`packages/exoproc`)**: Single Bun 1.5.0 native AOT binary (`exoproc.exe`) bundling the 21-tool core stdio MCP server (`src/mcp/`), interactive setup (`exoproc setup` with automatic plugin `SKILL.md` syncing), diagnostics (`exoproc doctor`), and dynamic plugin management (`exoproc plugin catalog|search|info|init|install|update|uninstall|add|doctor`).
-2. **Plugin SDK (`packages/plugin-sdk`)**: Dependency-ordered (`requires`) plugin host with typed `ctx.requirePlugin()` & host service injection (`ctx.getService('exoproc.core')`), `giget` / SHA-256-verified `.tar.gz` / local path installer (zero npm / `bun add` needed for end users), remote marketplace catalog support, and `scaffoldPlugin()`.
+2. **Plugin SDK (`packages/plugin-sdk`)**: Dependency-ordered (`requires`) plugin host with `Bun.plugin` host module injection (`registerHostModules`, zero-build `.ts` plugins & `.c` loader with zero `node_modules`), `Bun.semver` compatibility checks, `Bun.resolveSync`, `resolveGitTarball` + `Bun.Archive` SHA-256-verified `.tar.gz` / local path installer (zero npm / `bun add` needed for end users), remote marketplace catalog support, and zero-build `scaffoldPlugin()`.
 3. **Core Systems Stack (`xffi`, `winapi`, `nthread`, `minhook`)**: Foundational memory accessors, thread redirection without `CreateRemoteThread`, and trampoline generation with far-detour relays.
 
 ## Commands
@@ -38,7 +38,7 @@ bun test                                           # all tests
 bun test tests/exoproc/mcp.test.ts                 # MCP tests
 bun test tests/exoproc/cli.test.ts                 # CLI tests
 
-# Type checking (all 17 packages & test suites)
+# Type checking (all 16 packages & test suites)
 bun run typecheck   # bun check && bun check -p tests/tsconfig.json
 
 # Lint / format
@@ -84,7 +84,7 @@ exoproc-accessors     (composite host/middleware stacks, indirect call redirecto
   ^
 exoproc-hooks         (DetourInterceptManager, InterceptDetourManager, hook capability adapters)
   ^
-exoproc-plugin-sdk    (plugin host, dependency ordering, giget/tarball installer, scaffolding)
+exoproc-plugin-sdk    (Bun.plugin host modules, dependency ordering, Bun.Archive/tarball installer, zero-build scaffolding)
   ^
 exoproc               (Unified CLI, AOT binary, & 21-tool stdio MCP server under src/mcp/)
 ```

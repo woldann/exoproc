@@ -82,7 +82,7 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
 - [x] **5-Byte JMP Trampoline Detours (`bun-minhook`):** Disassembles prologues with Capstone, builds relative near trampolines, and provides 14-byte absolute far-detour relays.
 - [x] **C-to-Shellcode JIT Compilation (`bun-xffi`):** Dynamic in-memory compilation of C code into relocatable machine code using TinyCC (`cmachinecode`), with automatic Win32 symbol resolution.
 - [x] **Transport-Agnostic Wire Protocol (`exoproc-utils`):** Shared 9-byte binary frame encoder/decoder and `parseEndpoint()` for Named Pipes, Unix domain sockets, and TCP.
-- [x] **Dynamic Plugin SDK (`exoproc-plugin-sdk`):** Dependency-ordered plugin host, `giget` / SHA-256 tarball installer, remote catalogs, and scaffolding.
+- [x] **Dynamic Plugin SDK (`exoproc-plugin-sdk`):** `Bun.plugin` zero-build `.ts` plugins, dependency-ordered plugin host, `Bun.Archive` / SHA-256 tarball installer, `Bun.semver` checks, and scaffolding.
 - [x] **20-Tool Model Context Protocol Server (`packages/exoproc/src/mcp/`):** Native stdio MCP transport for Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
 - [x] **Ahead-Of-Time (AOT) Windows Binary:** Standalone `exoproc.exe` with API trimming (`--trim`) and smart zero-latency caching.
 
