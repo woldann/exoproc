@@ -1,7 +1,7 @@
 import {
   isMiddlewareAccessor,
+  type ICallableMemoryAccessor,
   type IMemoryAccessor,
-  type ISyncCallableMemoryAccessor,
 } from 'bun-xffi';
 import {
   BootstrapHostAccessor,
@@ -48,10 +48,10 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
     const bootstrap = new BootstrapHostAccessor(pid, this);
     this.bootstrapRoot = bootstrap;
     const pipeCall = new PipeCallAccessor(pidOrBackend, transport, bootstrap);
-    bootstrap.backend = pipeCall as unknown as ISyncCallableMemoryAccessor;
+    bootstrap.backend = pipeCall as unknown as ICallableMemoryAccessor;
 
     const redirector = new IndirectCallRedirectorAccessor(
-      pipeCall as unknown as ISyncCallableMemoryAccessor,
+      pipeCall as unknown as ICallableMemoryAccessor,
       bootstrap,
     );
     const machineCodePool = new MachineCodePoolMiddleware(
@@ -62,7 +62,7 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
     const marshalling = new MarshallingCallableAccessor(scanner, bootstrap);
 
     this.backend = marshalling;
-    let b: ISyncCallableMemoryAccessor = marshalling;
+    let b: ICallableMemoryAccessor = marshalling;
     while (isMiddlewareAccessor(b)) {
       b = b.backend;
     }
@@ -77,29 +77,12 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
     await this.bootstrapRoot.init();
   }
 
-  protected override onInitSync(): void {
-    this.bootstrapRoot.initSync();
-  }
-
   override async deinit(): Promise<void> {
     try {
       await super.deinit();
     } finally {
       try {
         await this.bootstrapRoot.deinit();
-      } catch {
-        // ignore teardown errors if target thread already exited
-      }
-      this.pipeCall.close();
-    }
-  }
-
-  override deinitSync(): void {
-    try {
-      super.deinitSync();
-    } finally {
-      try {
-        this.bootstrapRoot.deinitSync();
       } catch {
         // ignore teardown errors if target thread already exited
       }

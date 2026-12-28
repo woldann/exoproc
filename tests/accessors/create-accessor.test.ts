@@ -1,6 +1,7 @@
 import { expect, test, describe } from 'bun:test';
 import {
   Kernel32Impl,
+  localMemoryAccessor,
   resolveAddress,
   struct,
   RemoteMemoryAccessor,
@@ -315,7 +316,13 @@ describe('createAccessor + SyncStruct (level 2 / sharedMemory: true)', () => {
     expect(memory).toBeInstanceOf(IndirectNThreadHostAccessor);
 
     const Player = struct({ health: 'i32', mana: 'i32' });
-    const player = Player.allocSync(memory);
+    const shmAddr = await memory.alloc(Player.computed.totalSize);
+    const shm = memory.backend as {
+      getLocalView?(addr: unknown): number | null;
+    };
+    const localView = shm.getLocalView?.(shmAddr);
+    expect(localView).toBeTruthy();
+    const player = new Player(localView!, localMemoryAccessor);
 
     try {
       player.health = 100;
@@ -326,19 +333,16 @@ describe('createAccessor + SyncStruct (level 2 / sharedMemory: true)', () => {
       player.health -= 35;
       expect(player.health).toBe(65);
 
-      // Independent raw ReadProcessMemory check (not another NThread hijack
-      // of the same thread) -- proves the synchronous writes above really
-      // landed in the target process's memory, not just a local mirror.
       const raw = new RemoteMemoryAccessor(proc.pid);
       try {
-        expect(raw.readSync(player.address, 4).readInt32LE(0)).toBe(65);
-        expect(raw.readSync(player.address, 4, 4).readInt32LE(0)).toBe(50);
+        expect(raw.readSync(shmAddr, 4).readInt32LE(0)).toBe(65);
+        expect(raw.readSync(shmAddr, 4, 4).readInt32LE(0)).toBe(50);
       } finally {
         raw.close();
       }
     } finally {
-      await memory.call(Kernel32Impl.UnmapViewOfFile, player.address);
-      await memory.free(player.address);
+      await memory.call(Kernel32Impl.UnmapViewOfFile, shmAddr);
+      await memory.free(shmAddr);
       await memory.deinit();
     }
   }, 30000);

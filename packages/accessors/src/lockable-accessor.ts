@@ -4,7 +4,7 @@ import {
   type CCallResult,
   type CFunction,
   type CMachineCode,
-  type IMemoryAccessor,
+  type ICallableMemoryAccessor,
   type MemoryBasicInformation,
   type MemoryFreeType,
   type MemoryProtection,
@@ -34,22 +34,18 @@ export class AccessorLockedError extends Error {
 
 /**
  * Reusable gate middleware that blocks every memory and call operation while
- * locked, without destroying the wrapped accessor or losing its cached state
- * (`MachineCodePool`, `IndirectCallRedirector`, `onInit()` state, etc.).
- *
- * Typical use: keep one persistent `IndirectPipeCallHostAccessor` per hooked
- * thread ID — `unlock()` on `HIT`, `lock()` on `RESUME`.
+ * locked, without destroying the wrapped accessor or losing its cached state.
  */
 export class LockableMiddlewareAccessor extends MiddlewareAccessor {
   private _locked: boolean;
   private _reason?: string;
 
   constructor(
-    backend: IMemoryAccessor,
+    backend: ICallableMemoryAccessor,
     options: { locked?: boolean; reason?: string } = {},
   ) {
     super(
-      backend as unknown as ConstructorParameters<typeof MiddlewareAccessor>[0],
+      backend,
       undefined as unknown as ConstructorParameters<
         typeof MiddlewareAccessor
       >[1],
@@ -91,15 +87,6 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
     return this.backend.read(address, size, offset);
   }
 
-  public override readSync(
-    address: AddressLike,
-    size: number,
-    offset?: number,
-  ): Buffer {
-    this.assertUnlocked();
-    return this.backend.readSync(address, size, offset);
-  }
-
   public override write(
     address: AddressLike,
     data: Buffer | Uint8Array,
@@ -107,15 +94,6 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
   ): Promise<number> {
     this.assertUnlocked();
     return this.backend.write(address, data, offset);
-  }
-
-  public override writeSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset?: number,
-  ): number {
-    this.assertUnlocked();
-    return this.backend.writeSync(address, data, offset);
   }
 
   public override alloc(
@@ -128,16 +106,6 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
     return this.backend.alloc(size, address, protection, allocationType);
   }
 
-  public override allocSync(
-    size: number,
-    address?: AddressLike | null,
-    protection?: MemoryProtection,
-    allocationType?: MemoryState,
-  ): AddressLike {
-    this.assertUnlocked();
-    return this.backend.allocSync(size, address, protection, allocationType);
-  }
-
   public override free(
     address: AddressLike,
     size?: number,
@@ -145,15 +113,6 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
   ): Promise<boolean> {
     this.assertUnlocked();
     return this.backend.free(address, size, freeType);
-  }
-
-  public override freeSync(
-    address: AddressLike,
-    size?: number,
-    freeType?: MemoryFreeType,
-  ): boolean {
-    this.assertUnlocked();
-    return this.backend.freeSync(address, size, freeType);
   }
 
   public override protect(
@@ -165,23 +124,9 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
     return this.backend.protect(address, size, newProtect);
   }
 
-  public override protectSync(
-    address: AddressLike,
-    size: number,
-    newProtect: MemoryProtection,
-  ): MemoryProtection {
-    this.assertUnlocked();
-    return this.backend.protectSync(address, size, newProtect);
-  }
-
   public override query(address: AddressLike): Promise<MemoryBasicInformation> {
     this.assertUnlocked();
     return this.backend.query(address);
-  }
-
-  public override querySync(address: AddressLike): MemoryBasicInformation {
-    this.assertUnlocked();
-    return this.backend.querySync(address);
   }
 
   public override scan(
@@ -193,15 +138,6 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
     return this.backend.scan(address, size, pattern);
   }
 
-  public override scanSync(
-    address: AddressLike,
-    size: number,
-    pattern: Pattern | string,
-  ): Generator<NativeMemory> {
-    this.assertUnlocked();
-    return this.backend.scanSync(address, size, pattern);
-  }
-
   public override call(
     func: CFunction,
     ...args: unknown[]
@@ -210,18 +146,8 @@ export class LockableMiddlewareAccessor extends MiddlewareAccessor {
     return this.backend.call(func, ...args);
   }
 
-  public override callSync(func: CFunction, ...args: unknown[]): CCallResult {
-    this.assertUnlocked();
-    return this.backend.callSync(func, ...args);
-  }
-
   public override machineCode(machineCode: CMachineCode): Promise<number> {
     this.assertUnlocked();
     return this.backend.machineCode(machineCode);
-  }
-
-  public override machineCodeSync(machineCode: CMachineCode): number {
-    this.assertUnlocked();
-    return this.backend.machineCodeSync(machineCode);
   }
 }

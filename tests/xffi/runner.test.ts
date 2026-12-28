@@ -2,7 +2,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runOn,
-  runOnSync,
   execute,
   createScope,
   Win32,
@@ -144,19 +143,6 @@ describe('xffi runner and ambient Win32 symbols', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.args[0], 0);
     assert.equal(calls[0]?.args[1], 0x1000);
-  });
-
-  it('supports runOnSync for synchronous execution', () => {
-    const { acc, calls } = createMockAccessor();
-
-    const res = runOnSync(acc, (scope) => {
-      assert.ok(typeof scope.GetLastError === 'function');
-      const err = scope.GetLastError();
-      return err;
-    });
-
-    assert.equal(res, 0x5678);
-    assert.equal(calls.length, 1);
   });
 
   it('resolves functions via Win32 proxy dynamically', async () => {

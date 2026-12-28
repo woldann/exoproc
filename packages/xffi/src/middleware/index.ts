@@ -1,5 +1,4 @@
 export {
-  ConcurrentInitError,
   DebugMemoryAccessor,
   isInittableAccessor,
   isMiddlewareAccessor,

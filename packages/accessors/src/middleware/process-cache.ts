@@ -10,7 +10,6 @@ import {
   resolveAddress,
   ToolhelpSnapshotFlag,
   verifyCoreModules,
-  verifyCoreModulesSync,
 } from 'bun-xffi';
 
 /**
@@ -72,10 +71,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     // Empty JIT initialization since metadata is queried on demand
   }
 
-  protected onInitSync(): void {
-    // Empty JIT initialization since metadata is queried on demand
-  }
-
   /** Core of getIs64Bit()/getIs64BitSync() -- entirely local/synchronous Win32 calls already, so both share this verbatim. */
   private getIs64BitCore(): boolean {
     if (this.cachedIs64Bit !== null) {
@@ -116,14 +111,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
 
   public async getIs64Bit(): Promise<boolean> {
     await this.init();
-    return this.getIs64BitCore();
-  }
-
-  /** Sync twin of getIs64Bit() -- initializes the chain via initSync() if it hasn't run yet. */
-  public getIs64BitSync(): boolean {
-    if (!this.isInitializingSync) {
-      this.initSync();
-    }
     return this.getIs64BitCore();
   }
 
@@ -176,14 +163,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     return this.getProcessNameCore();
   }
 
-  /** Sync twin of getProcessName() -- initializes the chain via initSync() if it hasn't run yet. */
-  public getProcessNameSync(): string {
-    if (!this.isInitializingSync) {
-      this.initSync();
-    }
-    return this.getProcessNameCore();
-  }
-
   public async getCoreModules(): Promise<CoreModulesStatus> {
     await this.init();
     if (this.cachedCoreModules !== null) {
@@ -191,19 +170,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     }
 
     this.cachedCoreModules = await verifyCoreModules(this);
-    return this.cachedCoreModules;
-  }
-
-  /** Sync twin of getCoreModules() -- initializes the chain via initSync() if it hasn't run yet. */
-  public getCoreModulesSync(): CoreModulesStatus {
-    if (!this.isInitializingSync) {
-      this.initSync();
-    }
-    if (this.cachedCoreModules !== null) {
-      return this.cachedCoreModules;
-    }
-
-    this.cachedCoreModules = verifyCoreModulesSync(this);
     return this.cachedCoreModules;
   }
 
@@ -216,17 +182,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     const buf = data instanceof Buffer ? data : Buffer.from(data);
     this.writeMemoryCache.set(addrVal, buf);
     return super.writeAfterInit(address, data, offset);
-  }
-
-  protected override writeAfterInitSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    const addrVal = resolveAddress(address) + offset;
-    const buf = data instanceof Buffer ? data : Buffer.from(data);
-    this.writeMemoryCache.set(addrVal, buf);
-    return super.writeAfterInitSync(address, data, offset);
   }
 
   /** Cache lookup for a module name buffer at `namePtr` -- pure, no I/O; `null` means the caller must read it remotely. */
@@ -242,17 +197,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     if (cached !== null) return cached;
     try {
       const buf = await this.root.read(namePtr, 256);
-      return ProcessCacheAccessor.extractModuleName(buf);
-    } catch {
-      return '';
-    }
-  }
-
-  private resolveModuleNameSync(namePtr: number): string {
-    const cached = this.cachedModuleName(namePtr);
-    if (cached !== null) return cached;
-    try {
-      const buf = this.root.readSync(namePtr, 256);
       return ProcessCacheAccessor.extractModuleName(buf);
     } catch {
       return '';
@@ -326,73 +270,6 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     return super.callAfterInit(func, args);
   }
 
-  protected override callAfterInitSync(
-    func: CFunction,
-    args: any[],
-  ): CCallResult {
-    const funcAddr = resolveAddress(func.ptr);
-    const {
-      getModuleHandleExAAddr,
-      getModuleHandleAAddr,
-      getCurrentProcessAddr,
-      getCurrentProcessIdAddr,
-    } = ProcessCacheAccessor.resolveTrackedAddrs();
-
-    if (funcAddr === getCurrentProcessAddr) {
-      return 0xffffffffffffffffn;
-    } else if (funcAddr === getCurrentProcessIdAddr) {
-      return this.processId;
-    }
-
-    if (funcAddr === getModuleHandleExAAddr && args.length >= 3) {
-      const flags = Number(args[0]);
-      const namePtr = resolveAddress(args[1]);
-      const outPtr = resolveAddress(args[2]);
-
-      const isFromAddress = (flags & 4) !== 0;
-      if (!isFromAddress && BigInt(namePtr) !== 0n) {
-        const moduleName = this.resolveModuleNameSync(namePtr);
-        const isTargetModule =
-          ProcessCacheAccessor.TARGET_MODULE_NAMES.has(moduleName);
-
-        if (isTargetModule && this.moduleHandleCache.has(moduleName)) {
-          const cachedHModule = this.moduleHandleCache.get(moduleName)!;
-          const hModuleBuf = Buffer.alloc(8);
-          hModuleBuf.writeBigUInt64LE(cachedHModule, 0);
-          this.root.writeSync(outPtr, hModuleBuf);
-          return 1;
-        }
-
-        const result = this.backend.callSync(func, args);
-        if (isTargetModule && Number(result) !== 0) {
-          const hModuleBuf = this.root.readSync(outPtr, 8);
-          const hModule = hModuleBuf.readBigUInt64LE(0);
-          this.moduleHandleCache.set(moduleName, hModule);
-        }
-        return result;
-      }
-    } else if (funcAddr === getModuleHandleAAddr && args.length >= 1) {
-      const namePtr = resolveAddress(args[0]);
-      if (BigInt(namePtr) !== 0n) {
-        const moduleName = this.resolveModuleNameSync(namePtr);
-        const isTargetModule =
-          ProcessCacheAccessor.TARGET_MODULE_NAMES.has(moduleName);
-
-        if (isTargetModule && this.moduleHandleCache.has(moduleName)) {
-          return this.moduleHandleCache.get(moduleName)!;
-        }
-
-        const result = this.backend.callSync(func, args);
-        if (isTargetModule && result && Number(result) !== 0) {
-          this.moduleHandleCache.set(moduleName, BigInt(result));
-        }
-        return result;
-      }
-    }
-
-    return super.callAfterInitSync(func, args);
-  }
-
   protected override async freeAfterInit(
     address: AddressLike,
     size?: number,
@@ -401,15 +278,5 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
     const addrVal = resolveAddress(address);
     this.writeMemoryCache.delete(addrVal);
     return super.freeAfterInit(address, size, freeType);
-  }
-
-  protected override freeAfterInitSync(
-    address: AddressLike,
-    size?: number,
-    freeType?: number,
-  ): boolean {
-    const addrVal = resolveAddress(address);
-    this.writeMemoryCache.delete(addrVal);
-    return super.freeAfterInitSync(address, size, freeType);
   }
 }

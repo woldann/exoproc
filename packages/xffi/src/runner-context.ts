@@ -119,33 +119,6 @@ export async function runOn<T>(
 }
 
 /**
- * Runs a synchronous callback within the ambient context of the specified accessor.
- * Any Win32 CFunction invoked inside this scope without an explicit leading accessor
- * will automatically route its execution through `accessor.callSync(...)`.
- */
-export function runOnSync<T>(
-  accessor: ISyncMemoryAccessor | IMemoryAccessor,
-  fn: (scope: RunnerScope) => T,
-  options: RunOnOptions = {},
-): T {
-  const prev = currentSyncContext;
-  const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
-  const ctx: AccessorContext = {
-    accessor,
-    isSync: true,
-    inCall: false,
-    preferUnicode,
-  };
-  currentSyncContext = ctx;
-  const scope = resolveScope(accessor, options);
-  try {
-    return getStorage().run(ctx, () => fn(scope));
-  } finally {
-    currentSyncContext = prev;
-  }
-}
-
-/**
  * Executes a code snippet or function within the ambient accessor context.
  * All Win32 API functions, libraries, memory, accessor references, and optional
  * print helpers are directly in scope as bare local variables.

@@ -6,7 +6,6 @@ import {
   type AddressLike,
   InittableMiddlewareAccessor,
   isModuleLoadedInProcess,
-  isModuleLoadedInProcessSync,
   MsvcrtImpl,
   MsvcrtLibrary,
   resolveAddress,
@@ -17,15 +16,6 @@ export abstract class MsvcrtDependentMiddlewareAccessor extends InittableMiddlew
     if (this.isLocal) return;
     const msvcrtBase = MsvcrtLibrary.baseAddress;
     const isMsvcrtLoaded = await isModuleLoadedInProcess(this.root, msvcrtBase);
-    if (!isMsvcrtLoaded) {
-      throw new Error('Target process does not have msvcrt.dll loaded.');
-    }
-  }
-
-  protected onInitSync(): void {
-    if (this.isLocal) return;
-    const msvcrtBase = MsvcrtLibrary.baseAddress;
-    const isMsvcrtLoaded = isModuleLoadedInProcessSync(this.root, msvcrtBase);
     if (!isMsvcrtLoaded) {
       throw new Error('Target process does not have msvcrt.dll loaded.');
     }
@@ -85,31 +75,6 @@ export class MemsetWriteAccessor extends MsvcrtDependentMiddlewareAccessor {
           run.value,
           run.count,
         );
-        totalWritten += run.count;
-      }
-      return totalWritten;
-    } finally {
-      this._isExecuting = false;
-    }
-  }
-
-  override writeAfterInitSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    if (this.isInitializingSync || this._isExecuting) {
-      return super.writeAfterInitSync(address, data, offset);
-    }
-    this._isExecuting = true;
-    try {
-      const baseAddress = resolveAddress(address) + offset;
-      const buffer = data instanceof Buffer ? data : Buffer.from(data);
-      const runs = MemsetWriteAccessor.computeRuns(buffer);
-      let totalWritten = 0;
-      for (const run of runs) {
-        const targetAddr = baseAddress + run.startOffset;
-        this.root.callSync(MsvcrtImpl.memset, targetAddr, run.value, run.count);
         totalWritten += run.count;
       }
       return totalWritten;
@@ -178,62 +143,6 @@ export class MemcmpReadAccessor extends MsvcrtDependentMiddlewareAccessor {
       await this.root.free(candidateAddr).catch(() => {});
     }
   }
-
-  override readAfterInitSync(
-    address: AddressLike,
-    size: number,
-    offset = 0,
-  ): Buffer {
-    if (this.isInitializingSync || this._isExecuting) {
-      return super.readAfterInitSync(address, size, offset);
-    }
-    this._isExecuting = true;
-    const baseAddress = resolveAddress(address) + offset;
-    const candidateAddr = Number(resolveAddress(this.root.allocSync(1)));
-    const candidateBuf = Buffer.alloc(1);
-
-    try {
-      const result = Buffer.alloc(size);
-
-      for (let i = 0; i < size; i++) {
-        let low = 0;
-        let high = 255;
-        let foundByte = 0;
-
-        while (low <= high) {
-          const mid = (low + high) >> 1;
-          candidateBuf[0] = mid;
-          this.root.writeSync(candidateAddr, candidateBuf);
-
-          const cmp = this.root.callSync(
-            MsvcrtImpl.memcmp,
-            baseAddress + i,
-            candidateAddr,
-            1,
-          );
-
-          const cmpVal = Number(cmp);
-          if (cmpVal === 0) {
-            foundByte = mid;
-            break;
-          } else if (cmpVal < 0) {
-            high = mid - 1;
-          } else {
-            low = mid + 1;
-          }
-        }
-        result[i] = foundByte;
-      }
-      return result;
-    } finally {
-      this._isExecuting = false;
-      try {
-        this.root.freeSync(candidateAddr);
-      } catch {
-        /* ignore cleanup errors */
-      }
-    }
-  }
 }
 
 /**
@@ -254,14 +163,6 @@ export class FileTransferReadAccessor extends MsvcrtDependentMiddlewareAccessor 
 
   protected override async onInit(): Promise<void> {
     await super.onInit();
-    this.tempFilePath = path.join(
-      os.tmpdir(),
-      `exoproc-read-${randomUUID()}.tmp`,
-    );
-  }
-
-  protected override onInitSync(): void {
-    super.onInitSync();
     this.tempFilePath = path.join(
       os.tmpdir(),
       `exoproc-read-${randomUUID()}.tmp`,
@@ -299,36 +200,6 @@ export class FileTransferReadAccessor extends MsvcrtDependentMiddlewareAccessor 
     }
   }
 
-  private ensureOpenSync(): void {
-    if (this.hFile) return;
-    const pathBuf = Buffer.from(this.tempFilePath! + '\0', 'utf8');
-    const modeBuf = Buffer.from('wb\0', 'utf8');
-
-    const pathPtr = this.backend.allocSync(pathBuf.length);
-    const modePtr = this.backend.allocSync(modeBuf.length);
-    this.backend.writeSync(pathPtr, pathBuf);
-    this.backend.writeSync(modePtr, modeBuf);
-
-    this.hFile = this.backend.callSync(MsvcrtImpl.fopen, pathPtr, modePtr);
-    try {
-      this.backend.freeSync(pathPtr);
-    } catch {
-      /* ignore cleanup errors */
-    }
-    try {
-      this.backend.freeSync(modePtr);
-    } catch {
-      /* ignore cleanup errors */
-    }
-
-    if (!this.hFile || Number(this.hFile) === 0) {
-      this.hFile = undefined;
-      throw new Error(
-        `fopen failed to open temp file in write mode: ${this.tempFilePath}`,
-      );
-    }
-  }
-
   protected override async onDeinit(): Promise<void> {
     // Close via `this.backend` (not `this.root`): during teardown the chain
     // deinits top-down, so `this.root` is already deinitialized here and a
@@ -336,25 +207,6 @@ export class FileTransferReadAccessor extends MsvcrtDependentMiddlewareAccessor 
     // `this.backend` is still initialized at onDeinit time (it deinits after us).
     if (this.hFile) {
       await this.backend.call(MsvcrtImpl.fclose, this.hFile).catch(() => {});
-      this.hFile = undefined;
-    }
-    if (this.tempFilePath) {
-      try {
-        fs.unlinkSync(this.tempFilePath);
-      } catch {
-        /* ignore cleanup errors */
-      }
-      this.tempFilePath = undefined;
-    }
-  }
-
-  protected override onDeinitSync(): void {
-    if (this.hFile) {
-      try {
-        this.backend.callSync(MsvcrtImpl.fclose, this.hFile);
-      } catch {
-        /* ignore cleanup errors */
-      }
       this.hFile = undefined;
     }
     if (this.tempFilePath) {
@@ -398,36 +250,6 @@ export class FileTransferReadAccessor extends MsvcrtDependentMiddlewareAccessor 
     }
     return super.readAfterInit(address, size, offset);
   }
-
-  override readAfterInitSync(
-    address: AddressLike,
-    size: number,
-    offset = 0,
-  ): Buffer {
-    if (this.isInitializingSync || !this.tempFilePath) {
-      return super.readAfterInitSync(address, size, offset);
-    }
-    try {
-      this.ensureOpenSync();
-      const targetAddr = resolveAddress(address) + offset;
-
-      this.backend.callSync(MsvcrtImpl.rewind, this.hFile);
-      const written = this.backend.callSync(
-        MsvcrtImpl.fwrite,
-        targetAddr,
-        1,
-        size,
-        this.hFile,
-      );
-      if (Number(written) === size) {
-        this.backend.callSync(MsvcrtImpl.fflush, this.hFile);
-        return fs.readFileSync(this.tempFilePath!).subarray(0, size);
-      }
-    } catch {
-      // Fall through to backend read on any CRT staging or file lock failure
-    }
-    return super.readAfterInitSync(address, size, offset);
-  }
 }
 
 /**
@@ -444,14 +266,6 @@ export class FileTransferWriteAccessor extends MsvcrtDependentMiddlewareAccessor
 
   protected override async onInit(): Promise<void> {
     await super.onInit();
-    this.tempFilePath = path.join(
-      os.tmpdir(),
-      `exoproc-write-${randomUUID()}.tmp`,
-    );
-  }
-
-  protected override onInitSync(): void {
-    super.onInitSync();
     this.tempFilePath = path.join(
       os.tmpdir(),
       `exoproc-write-${randomUUID()}.tmp`,
@@ -492,59 +306,10 @@ export class FileTransferWriteAccessor extends MsvcrtDependentMiddlewareAccessor
     }
   }
 
-  private ensureOpenSync(): void {
-    if (this.hFile) return;
-    const pathBuf = Buffer.from(this.tempFilePath! + '\0', 'utf8');
-    const modeBuf = Buffer.from('rb\0', 'utf8');
-
-    const pathPtr = this.backend.allocSync(pathBuf.length);
-    const modePtr = this.backend.allocSync(modeBuf.length);
-    this.backend.writeSync(pathPtr, pathBuf);
-    this.backend.writeSync(modePtr, modeBuf);
-
-    this.hFile = this.backend.callSync(MsvcrtImpl.fopen, pathPtr, modePtr);
-    try {
-      this.backend.freeSync(pathPtr);
-    } catch {
-      /* ignore cleanup errors */
-    }
-    try {
-      this.backend.freeSync(modePtr);
-    } catch {
-      /* ignore cleanup errors */
-    }
-
-    if (!this.hFile || Number(this.hFile) === 0) {
-      this.hFile = undefined;
-      throw new Error(
-        `fopen failed to open temp file in read mode: ${this.tempFilePath}`,
-      );
-    }
-  }
-
   protected override async onDeinit(): Promise<void> {
     // Close via `this.backend` -- see FileTransferReadAccessor.onDeinit.
     if (this.hFile) {
       await this.backend.call(MsvcrtImpl.fclose, this.hFile).catch(() => {});
-      this.hFile = undefined;
-    }
-    if (this.tempFilePath) {
-      try {
-        fs.unlinkSync(this.tempFilePath);
-      } catch {
-        /* ignore cleanup errors */
-      }
-      this.tempFilePath = undefined;
-    }
-  }
-
-  protected override onDeinitSync(): void {
-    if (this.hFile) {
-      try {
-        this.backend.callSync(MsvcrtImpl.fclose, this.hFile);
-      } catch {
-        /* ignore cleanup errors */
-      }
       this.hFile = undefined;
     }
     if (this.tempFilePath) {
@@ -590,37 +355,5 @@ export class FileTransferWriteAccessor extends MsvcrtDependentMiddlewareAccessor
       // Fall through to backend write on any CRT staging or file lock failure
     }
     return super.writeAfterInit(address, data, offset);
-  }
-
-  override writeAfterInitSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    if (this.isInitializingSync || !this.tempFilePath) {
-      return super.writeAfterInitSync(address, data, offset);
-    }
-    const targetAddr = resolveAddress(address) + offset;
-    const buffer = data instanceof Buffer ? data : Buffer.from(data);
-
-    try {
-      fs.writeFileSync(this.tempFilePath!, buffer);
-      this.ensureOpenSync();
-      this.backend.callSync(MsvcrtImpl.rewind, this.hFile);
-
-      const readBytes = this.backend.callSync(
-        MsvcrtImpl.fread,
-        targetAddr,
-        1,
-        buffer.length,
-        this.hFile,
-      );
-      if (Number(readBytes) === buffer.length) {
-        return buffer.length;
-      }
-    } catch {
-      // Fall through to backend write on any CRT staging or file lock failure
-    }
-    return super.writeAfterInitSync(address, data, offset);
   }
 }

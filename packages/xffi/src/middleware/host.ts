@@ -13,7 +13,7 @@ import type { AddressLike } from '../pointer.js';
 import type { CFunction } from '../cfunction.js';
 import type { CMachineCode } from '../cmachinecode.js';
 import type { CCallResult } from '../types.js';
-import type { ISyncCallableMemoryAccessor } from '../iaccessor.js';
+import type { ICallableMemoryAccessor } from '../iaccessor.js';
 import {
   type IHostAccessor,
   type IMiddlewareAccessor,
@@ -213,12 +213,12 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     }
   }
 
-  constructor(backend: ISyncCallableMemoryAccessor, root?: IHostAccessor) {
+  constructor(backend: ICallableMemoryAccessor, root?: IHostAccessor) {
     super(backend, root ?? (null as any));
     if (!root) {
       (this as any).root = this;
     }
-    let b: ISyncCallableMemoryAccessor = backend;
+    let b: ICallableMemoryAccessor = backend;
     while (isMiddlewareAccessor(b)) {
       b = b.backend;
     }
@@ -236,15 +236,6 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     return super.readAfterInit(address, size, offset);
   }
 
-  protected override readAfterInitSync(
-    address: AddressLike,
-    size: number,
-    offset = 0,
-  ): Buffer {
-    this.checkSealed();
-    return super.readAfterInitSync(address, size, offset);
-  }
-
   protected override async writeAfterInit(
     address: AddressLike,
     data: Buffer | Uint8Array,
@@ -252,15 +243,6 @@ export class HostAccessor extends InittableMiddlewareAccessor {
   ): Promise<number> {
     this.checkSealed();
     return super.writeAfterInit(address, data, offset);
-  }
-
-  protected override writeAfterInitSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    this.checkSealed();
-    return super.writeAfterInitSync(address, data, offset);
   }
 
   protected override async allocAfterInit(
@@ -273,16 +255,6 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     return super.allocAfterInit(size, address, protection, allocationType);
   }
 
-  protected override allocAfterInitSync(
-    size: number | any,
-    address: AddressLike | null = null,
-    protection?: any,
-    allocationType?: any,
-  ): AddressLike {
-    this.checkSealed();
-    return super.allocAfterInitSync(size, address, protection, allocationType);
-  }
-
   protected override async freeAfterInit(
     address: AddressLike,
     size = 0,
@@ -290,15 +262,6 @@ export class HostAccessor extends InittableMiddlewareAccessor {
   ): Promise<boolean> {
     this.checkSealed();
     return super.freeAfterInit(address, size, freeType);
-  }
-
-  protected override freeAfterInitSync(
-    address: AddressLike,
-    size = 0,
-    freeType?: any,
-  ): boolean {
-    this.checkSealed();
-    return super.freeAfterInitSync(address, size, freeType);
   }
 
   protected override async protectAfterInit(
@@ -310,23 +273,9 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     return super.protectAfterInit(address, size, newProtect);
   }
 
-  protected override protectAfterInitSync(
-    address: AddressLike,
-    size: number,
-    newProtect: any,
-  ): number {
-    this.checkSealed();
-    return super.protectAfterInitSync(address, size, newProtect);
-  }
-
   protected override async queryAfterInit(address: AddressLike): Promise<any> {
     this.checkSealed();
     return super.queryAfterInit(address);
-  }
-
-  protected override queryAfterInitSync(address: AddressLike): any {
-    this.checkSealed();
-    return super.queryAfterInitSync(address);
   }
 
   protected override async callAfterInit(
@@ -337,26 +286,11 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     return super.callAfterInit(func, args);
   }
 
-  protected override callAfterInitSync(
-    func: CFunction,
-    args: any[],
-  ): CCallResult {
-    this.checkSealed();
-    return super.callAfterInitSync(func, args);
-  }
-
   protected override async machineCodeAfterInit(
     machineCode: CMachineCode,
   ): Promise<number> {
     this.checkSealed();
     return super.machineCodeAfterInit(machineCode);
-  }
-
-  protected override machineCodeAfterInitSync(
-    machineCode: CMachineCode,
-  ): number {
-    this.checkSealed();
-    return super.machineCodeAfterInitSync(machineCode);
   }
 
   /**
@@ -642,17 +576,10 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     // No-op. Chain initialization is automatically propagated by init().
   }
 
-  protected override onInitSync(): void {
-    // No-op. Chain initialization is automatically propagated by initSync().
-  }
-
   // No-op by default -- see IHostAccessor.registerChild's doc comment.
   // RaceHostAccessor (exoproc-accessors) is the only override that does
   // anything with it.
   registerChild(_child: IMiddlewareAccessor): void {}
 
-  // deinit()/deinitSync() are inherited as-is from InittableMiddlewareAccessor:
-  // deinitNext()/deinitNextSync() already walk the whole `backend` chain and
-  // deinit every InittableMiddlewareAccessor on it, so there's nothing left
-  // for HostAccessor to reconcile separately.
+  // deinit() is inherited as-is from InittableMiddlewareAccessor.
 }

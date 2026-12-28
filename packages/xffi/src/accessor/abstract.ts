@@ -1,6 +1,6 @@
 import { type AddressLike, NativeMemory } from '../pointer.js';
 import { currentProcessId, resolveAddress } from '../ffi.js';
-import { runOn, runOnSync } from '../runner-context.js';
+import { runOn } from '../runner-context.js';
 import type {
   AllocNearOptions,
   IMemoryAccessor,
@@ -276,13 +276,6 @@ export abstract class AbstractSyncMemoryAccessor
   extends AbstractMemoryAccessor
   implements ISyncMemoryAccessor
 {
-  /**
-   * Executes a synchronous callback with this accessor bound as the ambient context.
-   * Any Win32 CFunction invoked inside `fn` will automatically route through this accessor.
-   */
-  public runSync<T>(fn: () => T): T {
-    return runOnSync(this, fn);
-  }
   abstract readSync(
     address: AddressLike,
     size: number,

@@ -1,5 +1,5 @@
 import { Thread } from 'bun-winapi';
-import type { ISyncCallableMemoryAccessor } from 'bun-xffi';
+import type { ICallableMemoryAccessor } from 'bun-xffi';
 import { CallThreadDiedError, NThread, type NThreadOptions } from 'bun-nthread';
 import { NShm } from 'bun-nshm';
 import {
@@ -107,10 +107,10 @@ export interface AccessorOptions {
    * share NShm's options shape at all.
    */
   sharedMemoryMiddleware?: new (
-    backend: ISyncCallableMemoryAccessor,
+    backend: ICallableMemoryAccessor,
     root: HostAccessor,
     options?: Record<string, unknown>,
-  ) => ISyncCallableMemoryAccessor;
+  ) => ICallableMemoryAccessor;
   /**
    * Forwarded to `sharedMemoryMiddleware`. Ignored when `sharedMemory` is
    * `false`. Usually left empty -- {@link NShm}'s constructor (the default

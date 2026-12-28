@@ -201,12 +201,6 @@ export class PipeCallLoopAccessor
     }
   }
 
-  protected override onInitSync(): void {
-    throw new Error(
-      'PipeCallLoopAccessor requires async init() (NamedPipe server setup)',
-    );
-  }
-
   protected override async onDeinit(): Promise<void> {
     await this.closeLoop();
   }

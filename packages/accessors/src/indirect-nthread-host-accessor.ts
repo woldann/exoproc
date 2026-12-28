@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   isMiddlewareAccessor,
-  type ISyncCallableMemoryAccessor,
+  type ICallableMemoryAccessor,
   type IHostAccessor,
   type IInittableAccessor,
   type CFunction,
@@ -135,7 +135,7 @@ export class IndirectNThreadHostAccessor extends HostAccessor {
     const marshalling = new MarshallingCallableAccessor(scanner, bootstrap);
 
     this.backend = marshalling;
-    let b: ISyncCallableMemoryAccessor = marshalling;
+    let b: ICallableMemoryAccessor = marshalling;
     while (isMiddlewareAccessor(b)) {
       b = b.backend;
     }
@@ -160,26 +160,12 @@ export class IndirectNThreadHostAccessor extends HostAccessor {
     await this.bootstrapRoot.init();
   }
 
-  protected override onInitSync(): void {
-    this.bootstrapRoot.initSync();
-  }
-
   override async deinit(): Promise<void> {
     try {
       await super.deinit();
     } finally {
       try {
         await this.bootstrapRoot.deinit();
-      } catch {}
-    }
-  }
-
-  override deinitSync(): void {
-    try {
-      super.deinitSync();
-    } finally {
-      try {
-        this.bootstrapRoot.deinitSync();
       } catch {}
     }
   }
@@ -343,9 +329,5 @@ export class NThreadRaceAccessor extends RacingHostAccessor {
   protected override async onInit(): Promise<void> {
     const winner = await this.race();
     this.target = winner as unknown as NThread;
-  }
-
-  protected override onInitSync(): never {
-    throw new Error('NThreadRaceAccessor does not support initSync()');
   }
 }

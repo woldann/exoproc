@@ -1,8 +1,8 @@
 import { type AddressLike, NativeMemory } from '../pointer.js';
-import { AbstractSyncMemoryAccessor } from '../accessor/index.js';
+import { AbstractMemoryAccessor } from '../accessor/index.js';
 import type {
   AllocNearOptions,
-  ISyncCallableMemoryAccessor,
+  ICallableMemoryAccessor,
 } from '../iaccessor.js';
 import type { CFunction } from '../cfunction.js';
 import type { CMachineCode } from '../cmachinecode.js';
@@ -21,44 +21,19 @@ export function runInCall<T>(fn: () => T): T {
 
 /**
  * Minimal surface `MiddlewareAccessor`/`InittableMiddlewareAccessor` (and
- * `DebugMemoryAccessor`) need from a `root` accessor. `HostAccessor` itself
- * lives here too (below); the rest of its family that's specific to the
- * default indirect-call chain (`RedirectorHostAccessor`,
- * `BootstrapHostAccessor`, `RaceHostAccessor`, etc.) lives in
- * `exoproc-accessors` instead, extending `HostAccessor` across the package
- * boundary. This interface still exists as the structural contract `root`
- * is typed against everywhere in this file, independent of which concrete
- * subclass is actually passed in.
+ * `DebugMemoryAccessor`) need from a `root` accessor.
  */
-export interface IHostAccessor extends ISyncCallableMemoryAccessor {
+export interface IHostAccessor extends ICallableMemoryAccessor {
   close(): void;
-  /**
-   * Called by every `MiddlewareAccessor`'s constructor with itself as `this`
-   * host is its `root` -- a no-op for ordinary hosts, but lets a host that
-   * cares (e.g. a class that races several candidates for whichever
-   * initializes first) discover its whole subtree automatically, just by
-   * being passed as `root` when those candidates are built, instead of every
-   * caller having to separately register each one by hand.
-   */
   registerChild(child: IMiddlewareAccessor): void;
 }
 
 /**
  * Structural counterpart to `MiddlewareAccessor`, used instead of
- * `instanceof MiddlewareAccessor` for chain-walking (`initNext`, the
- * `backend`-chain pid lookup, etc.). `instanceof` compares against a
- * *specific loaded copy* of the `MiddlewareAccessor` class -- when a chain
- * crosses a package boundary (e.g. `nthread`'s `NThread` and `accessors`'s
- * `MemsetWriteAccessor` each resolve their own `bun-xffi` via their own
- * `node_modules` symlink), Bun-under-Wine has been observed to load two
- * separate copies of `bun-xffi` even though both symlinks resolve to the
- * same canonical directory -- so an instance built from one copy silently
- * fails `instanceof` against the other copy's class, despite being
- * structurally identical. Checking for the shape instead of the class
- * reference sidesteps the whole problem.
+ * `instanceof MiddlewareAccessor` for chain-walking across package boundaries.
  */
-export interface IMiddlewareAccessor extends ISyncCallableMemoryAccessor {
-  backend: ISyncCallableMemoryAccessor;
+export interface IMiddlewareAccessor extends ICallableMemoryAccessor {
+  backend: ICallableMemoryAccessor;
   readonly root: IHostAccessor;
 }
 
@@ -73,48 +48,26 @@ export function isMiddlewareAccessor(obj: unknown): obj is IMiddlewareAccessor {
   );
 }
 
-/** Structural counterpart to `InittableMiddlewareAccessor` -- see {@link IMiddlewareAccessor} for why this exists instead of `instanceof`. */
+/** Structural counterpart to `InittableMiddlewareAccessor`. */
 export interface IInittableAccessor extends IMiddlewareAccessor {
   readonly isInitializing: boolean;
-  readonly isInitializingSync: boolean;
   init(): Promise<void>;
-  initSync(): void;
   deinit(): Promise<void>;
-  deinitSync(): void;
 }
 
 export function isInittableAccessor(obj: unknown): obj is IInittableAccessor {
   return (
     isMiddlewareAccessor(obj) &&
     typeof (obj as { init?: unknown }).init === 'function' &&
-    typeof (obj as { initSync?: unknown }).initSync === 'function' &&
-    typeof (obj as { deinit?: unknown }).deinit === 'function' &&
-    typeof (obj as { deinitSync?: unknown }).deinitSync === 'function'
+    typeof (obj as { deinit?: unknown }).deinit === 'function'
   );
 }
 
-/**
- * Thrown when `init()` and `initSync()` are attempted concurrently on the same
- * accessor. A sync caller cannot `await` an in-flight async init -- there is
- * no way to block the JS thread on a Promise without an event-loop tick -- so
- * rather than silently letting both paths race (each running `initNext()`/
- * `onInit()` independently, double-executing side effects like suspending a
- * hijacked thread twice), whichever call notices the other is in progress
- * throws immediately instead.
- */
-export class ConcurrentInitError extends Error {
-  constructor(kind: 'sync-during-async' | 'async-during-sync') {
-    super(
-      kind === 'sync-during-async'
-        ? 'initSync() called while an async init() is already in progress on this accessor -- await the async init first, or use only the sync API on this accessor.'
-        : 'init() called while a sync initSync() is already in progress on this accessor -- this should be structurally unreachable (initSync() never yields), so seeing it means onInitSync() (or something it calls) itself triggered an async init().',
-    );
-    this.name = 'ConcurrentInitError';
-  }
-}
-
-export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
-  public backend: ISyncCallableMemoryAccessor;
+export class MiddlewareAccessor
+  extends AbstractMemoryAccessor
+  implements ICallableMemoryAccessor
+{
+  public backend: ICallableMemoryAccessor;
   public readonly root: IHostAccessor;
 
   override get processId(): number {
@@ -124,8 +77,8 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
     return this.root.processId;
   }
 
-  constructor(backend: ISyncCallableMemoryAccessor, root: IHostAccessor) {
-    let b: ISyncCallableMemoryAccessor = backend;
+  constructor(backend: ICallableMemoryAccessor, root: IHostAccessor) {
+    let b: ICallableMemoryAccessor = backend;
     while (isMiddlewareAccessor(b)) {
       b = b.backend;
     }
@@ -205,10 +158,6 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
     return this.backend.machineCode(machineCode);
   }
 
-  override machineCodeSync(machineCode: CMachineCode): number {
-    return this.backend.machineCodeSync(machineCode);
-  }
-
   override async *scan(
     address: AddressLike,
     size: number,
@@ -217,67 +166,12 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
     yield* this.backend.scan(address, size, pattern);
   }
 
-  *scanSync(
-    address: AddressLike,
-    size: number,
-    pattern: Pattern | string,
-  ): Generator<NativeMemory> {
-    yield* this.backend.scanSync(address, size, pattern);
-  }
-
-  readSync(address: AddressLike, size: number, offset = 0): Buffer {
-    return this.backend.readSync(address, size, offset);
-  }
-
-  writeSync(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    return this.backend.writeSync(address, data, offset);
-  }
-
-  allocSync(
-    size: number | any,
-    address: AddressLike | null = null,
-    protection?: any,
-    allocationType?: any,
-  ): AddressLike {
-    return this.backend.allocSync(size, address, protection, allocationType);
-  }
-
-  override allocNearSync(
-    target: AddressLike,
-    size: number,
-    options?: AllocNearOptions,
-  ): AddressLike {
-    return this.backend.allocNearSync(target, size, options);
-  }
-
-  freeSync(address: AddressLike, size = 0, freeType?: any): boolean {
-    return this.backend.freeSync(address, size, freeType);
-  }
-
-  protectSync(address: AddressLike, size: number, newProtect: any): any {
-    return this.backend.protectSync(address, size, newProtect);
-  }
-
-  querySync(address: AddressLike): any {
-    return this.backend.querySync(address);
-  }
-
-  callSync(func: CFunction, ...args: any[]): CCallResult {
-    return this.backend.callSync(func, ...args);
-  }
-
-  // Forward close if backend exposes it
   close(): void {
     if (typeof (this.backend as any).close === 'function') {
       (this.backend as any).close();
     }
   }
 
-  // Execution delegation: forward call to backend
   async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
     if (
       typeof (func as any).shouldCloneForAccessor === 'function' &&
@@ -291,7 +185,7 @@ export class MiddlewareAccessor extends AbstractSyncMemoryAccessor {
 }
 
 export class DebugMemoryAccessor extends MiddlewareAccessor {
-  constructor(backend: ISyncCallableMemoryAccessor, root: IHostAccessor) {
+  constructor(backend: ICallableMemoryAccessor, root: IHostAccessor) {
     super(backend, root);
     if (backend) {
       let curr: any = backend;
@@ -334,16 +228,6 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
     );
   }
 
-  override readSync(address: any, size: number, offset = 0): Buffer {
-    return debug.debugReadSync(
-      this.backend.constructor.name,
-      address,
-      size,
-      offset,
-      () => this.backend.readSync(address, size, offset),
-    );
-  }
-
   override async write(
     address: any,
     data: Buffer | Uint8Array,
@@ -355,20 +239,6 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
       data,
       offset,
       () => this.backend.write(address, data, offset),
-    );
-  }
-
-  override writeSync(
-    address: any,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): number {
-    return debug.debugWriteSync(
-      this.backend.constructor.name,
-      address,
-      data,
-      offset,
-      () => this.backend.writeSync(address, data, offset),
     );
   }
 
@@ -388,22 +258,6 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
     );
   }
 
-  override allocSync(
-    size: number,
-    address: any = null,
-    protection?: any,
-    allocationType?: any,
-  ): any {
-    return debug.debugAllocSync(
-      this.backend.constructor.name,
-      size,
-      address,
-      protection,
-      allocationType,
-      () => this.backend.allocSync(size, address, protection, allocationType),
-    );
-  }
-
   override async free(
     address: any,
     size = 0,
@@ -418,25 +272,9 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
     );
   }
 
-  override freeSync(address: any, size = 0, freeType?: any): boolean {
-    return debug.debugFreeSync(
-      this.backend.constructor.name,
-      address,
-      size,
-      freeType,
-      () => this.backend.freeSync(address, size, freeType),
-    );
-  }
-
   override async call(func: any, ...args: any[]): Promise<any> {
     return debug.debugCall(this.backend.constructor.name, func, args, () =>
       this.backend.call(func, ...args),
-    );
-  }
-
-  override callSync(func: any, ...args: any[]): any {
-    return debug.debugCallSync(this.backend.constructor.name, func, args, () =>
-      this.backend.callSync(func, ...args),
     );
   }
 
@@ -454,25 +292,9 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
     );
   }
 
-  override protectSync(address: any, size: number, newProtect: any): any {
-    return debug.debugProtectSync(
-      this.backend.constructor.name,
-      address,
-      size,
-      newProtect,
-      () => this.backend.protectSync(address, size, newProtect),
-    );
-  }
-
   override async query(address: any): Promise<any> {
     return debug.debugQuery(this.backend.constructor.name, address, () =>
       this.backend.query(address),
-    );
-  }
-
-  override querySync(address: any): any {
-    return debug.debugQuerySync(this.backend.constructor.name, address, () =>
-      this.backend.querySync(address),
     );
   }
 
@@ -481,14 +303,6 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
       this.backend.constructor.name,
       machineCode.size,
       () => this.backend.machineCode(machineCode),
-    );
-  }
-
-  override machineCodeSync(machineCode: CMachineCode): number {
-    return debug.debugMachineCodeSync(
-      this.backend.constructor.name,
-      machineCode.size,
-      () => this.backend.machineCodeSync(machineCode),
     );
   }
 
@@ -503,20 +317,6 @@ export class DebugMemoryAccessor extends MiddlewareAccessor {
       size,
       pattern,
       () => this.backend.scan(address, size, pattern),
-    );
-  }
-
-  override *scanSync(
-    address: any,
-    size: number,
-    pattern: any,
-  ): Generator<NativeMemory> {
-    yield* debug.debugScanSync(
-      this.backend.constructor.name,
-      address,
-      size,
-      pattern,
-      () => this.backend.scanSync(address, size, pattern),
     );
   }
 }

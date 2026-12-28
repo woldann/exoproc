@@ -39,7 +39,7 @@ import {
   getStackArgThunk,
   packRegisterArgs,
 } from './abi.js';
-import { waitForLanding, waitForLandingSync } from './waiter.js';
+import { waitForLanding } from './waiter.js';
 import { deserializeNThreadStubs, serializeNThreadState } from './state.js';
 import {
   CTX_FLAGS,
@@ -387,86 +387,12 @@ export class NThread extends InittableMiddlewareAccessor {
     }
   }
 
-  /** Synchronous twin of {@link onInit}. */
-  protected override onInitSync(): void {
-    const stubs = this.ensureStubs();
-    this.nativeThread = Native.Thread.open(this.threadId);
-
-    try {
-      this.onceSuspendThread();
-      this.fetchContext();
-      this.savedContext = this.ctx.clone();
-      const origRip = this.savedContext.Rip;
-      const origRsp = this.savedContext.Rsp;
-      const origJumpReg = this.savedContext[stubs.jumpRegKey];
-
-      if (this.options.isParked) {
-        if (!this.isCallRspSet()) {
-          const callRsp = this.calcStackBegin() - 136n;
-          this.backend.writeSync(
-            callRsp + 48n,
-            encodeU64LE(BigInt(stubs.spinStub.address)),
-          );
-          this.backend.writeSync(
-            callRsp,
-            encodeU64LE(BigInt(stubs.addRsp28RetStub.address)),
-          );
-          this.callRsp = callRsp;
-        }
-        return;
-      }
-
-      this.setJumpStubReg(BigInt(stubs.spinStub.address));
-      this.root.callSync(stubs.jumpStub as any);
-      this.recaptureSavedContext(
-        origRip,
-        origRsp,
-        origJumpReg,
-        stubs.jumpRegKey,
-      );
-
-      if (!this.isCallRspSet()) {
-        const callRsp = this.calcStackBegin() - 136n;
-        this.setPushRetStubReg(BigInt(stubs.spinStub.address));
-        this.setRSP(callRsp + 56n);
-        this.root.callSync(stubs.pushRetStub as any);
-
-        this.setPushRetStubReg(BigInt(stubs.addRsp28RetStub.address));
-        this.setRSP(callRsp + 8n);
-        this.root.callSync(stubs.pushRetStub as any);
-
-        this.callRsp = callRsp;
-      }
-    } catch (err) {
-      this.closeThread();
-      this.nativeThread = undefined;
-      throw err;
-    }
-  }
-
   protected override async onDeinit(): Promise<void> {
     for (const [, entry] of this._stackArgStubs) {
       if (!entry.owned) continue;
       globalAddressAccess.revoke(entry.key, entry.address, this.processId);
       try {
         await this.free(entry.address);
-      } catch {
-        /* ignore */
-      }
-    }
-    this._stackArgStubs.clear();
-    if (this.nativeThread) {
-      this.closeThread();
-      this.nativeThread = undefined;
-    }
-  }
-
-  protected override onDeinitSync(): void {
-    for (const [, entry] of this._stackArgStubs) {
-      if (!entry.owned) continue;
-      globalAddressAccess.revoke(entry.key, entry.address, this.processId);
-      try {
-        this.freeSync(entry.address);
       } catch {
         /* ignore */
       }
@@ -566,36 +492,6 @@ export class NThread extends InittableMiddlewareAccessor {
     return stubAddr;
   }
 
-  private ensureStackArgStubSync(nStack: number): bigint {
-    const cached = this._stackArgStubs.get(nStack);
-    if (cached) return cached.address;
-
-    const thunk = getStackArgThunk(nStack);
-    const shared = globalAddressAccess.find(thunk.key, this.processId);
-    let stubAddr: bigint;
-    let owned = false;
-    if (shared) {
-      stubAddr = shared.address;
-    } else {
-      const code = Buffer.from(thunk.bytes!);
-      const allocAddr = this.allocSync(
-        Math.max(16, code.length),
-        null,
-        MemoryProtection.EXECUTE_READWRITE,
-      );
-      this.writeSync(allocAddr, code);
-      stubAddr = BigInt(resolveAddress(allocAddr));
-      globalAddressAccess.grant(thunk.key, stubAddr, this.processId);
-      owned = true;
-    }
-    this._stackArgStubs.set(nStack, {
-      address: stubAddr,
-      key: thunk.key,
-      owned,
-    });
-    return stubAddr;
-  }
-
   private dispatchPreparedCall(
     targetAddr: bigint,
     normalizedArgTypes: string[],
@@ -665,78 +561,6 @@ export class NThread extends InittableMiddlewareAccessor {
             encodeU64LE(BigInt(stubs.addRsp28RetStub.address)),
           );
           await this.write(
-            this.callRsp + 48n,
-            encodeU64LE(BigInt(stubs.spinStub.address)),
-          );
-        } catch {
-          /* ignore restore errors */
-        }
-      }
-    }
-
-    this.assertLanded(waitResult, targetAddr);
-    return decodeCallResult(
-      this.getContext(),
-      returnsType,
-      func.returns,
-      this.expectedRsp,
-    );
-  }
-
-  /** Synchronous twin of {@link callAfterInit} using a busy-spin waiter. */
-  public override callSync(func: CFunction, ...args: any[]): CCallResult {
-    if (!this.isInitializingSync) {
-      this.initSync();
-    }
-    if (!this.nativeThread) {
-      throw new Error('NThread is not initialized.');
-    }
-
-    if (
-      typeof (func as any).shouldCloneForAccessor === 'function' &&
-      (func as any).shouldCloneForAccessor(this)
-    ) {
-      const addr = this.root.machineCodeSync(func as any);
-      func = (func as any).cloneForAddress(addr);
-    }
-
-    const timeoutMs = this.options.timeoutMs ?? 15000;
-    const normalizedArgTypes = (func.args ?? []).map((t) => normalizeType(t));
-    const returnsType = normalizeType(func.returns);
-    const targetAddr = BigInt(func.ptr);
-    const nStack = Math.max(0, args.length - 4);
-    const stubs = this.stubs as ThreadStubs;
-
-    if (nStack > 0) {
-      const stubAddr = this.ensureStackArgStubSync(nStack);
-      this.writeSync(this.callRsp, encodeU64LE(stubAddr));
-      for (let i = 4; i < args.length; i++) {
-        const slotBuf = encodeStackArg(normalizedArgTypes[i] ?? 'ptr', args[i]);
-        this.writeSync(this.callRsp + 40n + BigInt((i - 4) * 8), slotBuf);
-      }
-      this.writeSync(
-        this.callRsp + 48n + BigInt(nStack * 8),
-        encodeU64LE(BigInt(stubs.spinStub.address)),
-      );
-    }
-
-    this.dispatchPreparedCall(targetAddr, normalizedArgTypes, args);
-
-    let waitResult: WaitReturn = WaitReturn.FAILED;
-    try {
-      waitResult = waitForLandingSync(
-        this.makeLandingTarget(),
-        timeoutMs,
-        this.options.signal,
-      );
-    } finally {
-      if (nStack > 0) {
-        try {
-          this.writeSync(
-            this.callRsp,
-            encodeU64LE(BigInt(stubs.addRsp28RetStub.address)),
-          );
-          this.writeSync(
             this.callRsp + 48n,
             encodeU64LE(BigInt(stubs.spinStub.address)),
           );
