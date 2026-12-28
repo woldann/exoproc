@@ -9,4 +9,3 @@ export * from './decoding.js';
 export * from './snapshot.js';
 export * from './window.js';
 export * from './hook.js';
-export * from './proxy-thread.js';

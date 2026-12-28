@@ -56,8 +56,6 @@ describe('xffi > Stub System', () => {
     // Save original methods
     const origAlloc = accessor.alloc;
     const origWrite = accessor.write;
-    const origAllocSync = accessor.allocSync;
-    const origWriteSync = accessor.writeSync;
 
     accessor.alloc = async (...args) => {
       allocCalled = true;
@@ -67,14 +65,6 @@ describe('xffi > Stub System', () => {
       writeCalled = true;
       return origWrite.apply(accessor, args);
     };
-    accessor.allocSync = (...args) => {
-      allocCalled = true;
-      return origAllocSync.apply(accessor, args);
-    };
-    accessor.writeSync = (...args) => {
-      writeCalled = true;
-      return origWriteSync.apply(accessor, args);
-    };
 
     const retDescriptor = registerStub('C3', { limit: 1 });
     await retDescriptor.whenReady();
@@ -83,12 +73,6 @@ describe('xffi > Stub System', () => {
     // machineCode() on a Stub should return the existing address without alloc or write
     const result = await accessor.machineCode(stub);
     expect(result).toBe(stub.address);
-    expect(allocCalled).toBe(false);
-    expect(writeCalled).toBe(false);
-
-    // machineCodeSync() likewise
-    const resultSync = accessor.machineCodeSync(stub);
-    expect(resultSync).toBe(stub.address);
     expect(allocCalled).toBe(false);
     expect(writeCalled).toBe(false);
   });

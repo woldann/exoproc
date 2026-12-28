@@ -9,7 +9,6 @@ import {
   type CFunction,
   type ICallableMemoryAccessor,
   type IHostAccessor,
-  type ISyncCallableMemoryAccessor,
 } from 'bun-xffi';
 import {
   FrameDecoder,
@@ -101,10 +100,7 @@ export class PipeCallLoopAccessor
     options: PipeCallLoopAccessorOptions = {},
     root?: IHostAccessor,
   ) {
-    super(
-      backend as unknown as ISyncCallableMemoryAccessor,
-      root as IHostAccessor,
-    );
+    super(backend, root as IHostAccessor);
     this.pipePath = toWindowsPipePath(
       options.pipeName ?? generatePipeName('exoproc_call'),
     );

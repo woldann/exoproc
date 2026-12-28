@@ -4,7 +4,7 @@ import {
   type CTypeOrString,
   type StructSchema,
 } from './types.js';
-import type { IMemoryAccessor, ISyncMemoryAccessor } from './iaccessor.js';
+import type { IMemoryAccessor } from './iaccessor.js';
 import { localMemoryAccessor } from './pointer.js';
 
 export interface ComputedStructField {
@@ -309,38 +309,6 @@ export async function readString(
   return Buffer.concat(chunks).toString(encoding);
 }
 
-export function readStringSync(
-  address: unknown,
-  options?: {
-    size?: number;
-    encoding?: 'utf8' | 'utf16le';
-    accessor?: ISyncMemoryAccessor;
-  },
-): string {
-  const addr = resolveAddress(address);
-  if (addr === 0) return '';
-
-  const encoding = options?.encoding ?? 'utf8';
-  const accessor = options?.accessor ?? localMemoryAccessor;
-  if (!accessor) throw new Error('Local memory accessor is not initialized');
-
-  if (options?.size !== undefined) {
-    const byteLen = encoding === 'utf16le' ? options.size * 2 : options.size;
-    return decodeCString(accessor.readSync(addr, byteLen, 0), encoding);
-  }
-
-  const chunks: Buffer[] = [];
-  const chunkSize = 256;
-  for (let offset = 0; ; offset += chunkSize) {
-    const buf = accessor.readSync(addr, chunkSize, offset);
-    if (buf.length === 0) break;
-    const nullIdx = findNullIndex(buf, encoding);
-    chunks.push(nullIdx !== -1 ? buf.subarray(0, nullIdx) : buf);
-    if (nullIdx !== -1) break;
-  }
-  return Buffer.concat(chunks).toString(encoding);
-}
-
 /**
  * Aligns a value (number or bigint) UP to the specified alignment boundary (must be a power of 2).
  */
@@ -386,7 +354,6 @@ export const ffi = {
   resolveAddress,
   address: resolveAddress,
   readString,
-  readStringSync,
   alignUp,
   alignDown,
   stackAlign16,

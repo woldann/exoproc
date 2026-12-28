@@ -3,7 +3,7 @@ import {
   RemoteMemoryAccessor,
   localMemoryAccessor,
   resolveAddress,
-  type ISyncMemoryAccessor,
+  type IMemoryAccessor,
 } from 'bun-xffi';
 import { Thread } from './thread.js';
 import {
@@ -30,7 +30,7 @@ import { ToolhelpSnapshot } from './snapshot.js';
 
 export class Process extends Handle {
   public readonly pid: number;
-  public readonly memory: ISyncMemoryAccessor;
+  public readonly memory: IMemoryAccessor;
 
   constructor(handle: HANDLE, pid?: number, checkValid: boolean = true) {
     super(handle, checkValid);
@@ -155,7 +155,7 @@ export class Process extends Handle {
 }
 
 export class CurrentProcess extends Process {
-  public override readonly memory: ISyncMemoryAccessor = localMemoryAccessor;
+  public override readonly memory: IMemoryAccessor = localMemoryAccessor;
 
   constructor() {
     super(

@@ -1,20 +1,14 @@
 import { cjitopen } from './cjit.js';
 import { type CTypeOrString } from './types.js';
 import { createDynamicCFunction, type DynamicCFunction } from './cfunction.js';
-import {
-  type ICallableMemoryAccessor,
-  type ISyncMemoryAccessor,
-  type ISyncCallableMemoryAccessor,
-} from './iaccessor.js';
+import { type ICallableMemoryAccessor } from './iaccessor.js';
 import { type CCallResult } from './types.js';
 
 export interface CMachineCode extends DynamicCFunction {
   shouldCloneForAccessor(accessor: any): boolean;
   machineCode(accessor: ICallableMemoryAccessor): Promise<number>;
-  machineCodeSync(accessor: ISyncMemoryAccessor): number;
   cloneForAddress(address: number): CMachineCode;
   call(accessor: ICallableMemoryAccessor, ...args: any[]): Promise<CCallResult>;
-  callSync(accessor: ISyncCallableMemoryAccessor, ...args: any[]): CCallResult;
 }
 
 export interface MachineCodeOptions {
@@ -58,7 +52,6 @@ export function createMachineCode(
   wrapper.machineCode = async (
     _accessor: ICallableMemoryAccessor,
   ): Promise<number> => address;
-  wrapper.machineCodeSync = (_accessor: ISyncMemoryAccessor): number => address;
 
   wrapper.cloneForAddress = (addr: number): CMachineCode => {
     if (addr === address) return wrapper as CMachineCode;
@@ -70,12 +63,6 @@ export function createMachineCode(
     ...argsList: any[]
   ) {
     return accessor.call(wrapper, ...argsList);
-  };
-  wrapper.callSync = function (
-    accessor: ISyncCallableMemoryAccessor,
-    ...argsList: any[]
-  ) {
-    return accessor.callSync(wrapper, ...argsList);
   };
 
   return wrapper as CMachineCode;
@@ -122,9 +109,6 @@ export function createPendingMachineCode(
   wrapper.machineCode = async (
     accessor: ICallableMemoryAccessor,
   ): Promise<number> => accessor.machineCode(wrapper);
-
-  wrapper.machineCodeSync = (accessor: ISyncMemoryAccessor): number =>
-    accessor.machineCodeSync(wrapper);
 
   wrapper.cloneForAddress = (remoteAddr: number): CMachineCode =>
     createRemoteMachineCode(remoteAddr, wrapper);

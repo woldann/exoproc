@@ -39,18 +39,18 @@ describe('xffi > Pointer Arithmetic', () => {
     expect(ptr.add(0x100).sub(0x50).add(0x10).toNumber()).toBe(0x10c0);
   });
 
-  test('handles pointer dereferencing math via memory accessor', () => {
+  test('handles pointer dereferencing math via memory accessor', async () => {
     const accessor = localMemoryAccessor;
-    const mem1 = accessor.allocSync(8);
-    const mem2 = accessor.allocSync(8);
+    const mem1 = await accessor.alloc(8);
+    const mem2 = await accessor.alloc(8);
     try {
       const ptr1 = new NativePointer(mem1);
       const ptr2 = new NativePointer(mem2);
-      accessor.writePointerSync(ptr1.add(4), ptr2.toNumber());
-      expect(accessor.readPointerSync(ptr1.add(4))).toBe(ptr2.toNumber());
+      await accessor.writePointer(ptr1.add(4), ptr2.toNumber());
+      expect(await accessor.readPointer(ptr1.add(4))).toBe(ptr2.toNumber());
     } finally {
-      accessor.freeSync(mem1);
-      accessor.freeSync(mem2);
+      await accessor.free(mem1);
+      await accessor.free(mem2);
     }
   });
 });

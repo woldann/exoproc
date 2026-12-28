@@ -4,16 +4,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { inflateRawSync } from 'node:zlib';
 import { getCacheDir } from './cache.js';
 
 export interface PackageDep {
@@ -135,8 +130,9 @@ function copyToPackageTarget(
 export async function downloadFile(
   url: string,
   destPath: string,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const response = await fetch(url);
+  const response = await fetchImpl(url);
   if (!response.ok) {
     throw new Error(
       `Failed to download from ${url}: ${response.status} ${response.statusText}`,
@@ -149,108 +145,23 @@ export async function downloadFile(
   await Bun.write(destPath, response);
 }
 
-function runDownloadSubprocess(
-  bin: string,
-  args: string[],
-  destPath: string,
-): boolean {
-  try {
-    const res = spawnSync(bin, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120000,
-    });
-    return (
-      res.status === 0 && existsSync(destPath) && statSync(destPath).size > 0
-    );
-  } catch {
-    return false;
-  }
+export interface ExtractArchiveOptions {
+  /** Extract only the entry matching this name/basename directly to `dest`. */
+  entryName?: string;
+  /** Strip a single shared top-level folder (like `tar --strip-components=1`). */
+  stripTopLevel?: boolean;
+  /** Only extract files under this subdirectory (after optional top-level strip). */
+  subdir?: string;
+  /** Clear `dest` directory before extracting when extracting multiple files. */
+  force?: boolean;
+  /** Source label for error messages. */
+  source?: string;
 }
 
-export function downloadFileSync(url: string, destPath: string): void {
-  ensureParentDir(destPath);
-  const dlScript = `fetch(${JSON.stringify(url)}).then(async r=>{if(!r.ok)process.exit(1);await Bun.write(${JSON.stringify(destPath)},await r.arrayBuffer());process.exit(0)}).catch(()=>process.exit(1))`;
-
-  const execPath = process.execPath;
-  if (execPath) {
-    const base = basename(execPath).toLowerCase();
-    const args = base.includes('bun')
-      ? ['-e', dlScript]
-      : ['__internal_download', url, destPath];
-    if (runDownloadSubprocess(execPath, args, destPath)) return;
-  }
-
-  throw new Error(`Synchronous download failed for ${url}`);
-}
-
-interface ZipCentralEntry {
-  readonly fileName: string;
-  readonly method: number;
-  readonly compressedSize: number;
-  readonly localHeaderOffset: number;
-}
-
-function parseZipEntries(zipBuf: Buffer, zipPath: string): ZipCentralEntry[] {
-  let eocdOffset = -1;
-  const minOffset = Math.max(0, zipBuf.length - 22 - 65535);
-  for (let i = zipBuf.length - 22; i >= minOffset; i--) {
-    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
-  }
-  if (eocdOffset === -1) {
-    throw new Error(`Invalid ZIP archive ${zipPath}: EOCD record not found`);
-  }
-
-  const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
-  const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
-  const entries: ZipCentralEntry[] = [];
-  let offset = cdOffset;
-
-  for (let i = 0; i < totalEntries && offset + 46 <= zipBuf.length; i++) {
-    if (zipBuf.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error(
-        `Corrupt ZIP archive ${zipPath}: bad Central Directory signature at ${offset}`,
-      );
-    }
-    const method = zipBuf.readUInt16LE(offset + 10);
-    const compressedSize = zipBuf.readUInt32LE(offset + 20);
-    const fileNameLen = zipBuf.readUInt16LE(offset + 28);
-    const extraLen = zipBuf.readUInt16LE(offset + 30);
-    const commentLen = zipBuf.readUInt16LE(offset + 32);
-    const localHeaderOffset = zipBuf.readUInt32LE(offset + 42);
-    const fileName = zipBuf.toString(
-      'utf8',
-      offset + 46,
-      offset + 46 + fileNameLen,
-    );
-    offset += 46 + fileNameLen + extraLen + commentLen;
-    entries.push({ fileName, method, compressedSize, localHeaderOffset });
-  }
-  return entries;
-}
-
-function readZipEntryData(
-  zipBuf: Buffer,
-  zipPath: string,
-  entry: ZipCentralEntry,
-): Buffer {
-  const lh = entry.localHeaderOffset;
-  if (lh + 30 > zipBuf.length || zipBuf.readUInt32LE(lh) !== 0x04034b50) {
-    throw new Error(`Corrupt ZIP archive ${zipPath}: invalid local header`);
-  }
-  const dataOffset =
-    lh + 30 + zipBuf.readUInt16LE(lh + 26) + zipBuf.readUInt16LE(lh + 28);
-  if (dataOffset + entry.compressedSize > zipBuf.length) {
-    throw new Error(`Corrupt ZIP archive ${zipPath}: truncated entry data`);
-  }
-  const slice = zipBuf.subarray(dataOffset, dataOffset + entry.compressedSize);
-  if (entry.method === 0) return slice;
-  if (entry.method === 8) return inflateRawSync(slice);
-  throw new Error(
-    `Unsupported ZIP compression method ${entry.method} for ${entry.fileName}`,
-  );
+export interface DownloadArchiveOptions extends ExtractArchiveOptions {
+  sha1?: string;
+  sha256?: string;
+  fetchImpl?: typeof fetch;
 }
 
 function matchesZipEntry(fileName: string, entryName: string): boolean {
@@ -265,55 +176,135 @@ function matchesZipEntry(fileName: string, entryName: string): boolean {
   );
 }
 
+function isSafeChildPath(root: string, targetPath: string): boolean {
+  const sep = root.includes('\\') ? '\\' : '/';
+  return targetPath === root || targetPath.startsWith(root + sep);
+}
+
+/**
+ * Extracts a ZIP or tar.gz archive (from a file path or in-memory bytes) using `Bun.Archive`.
+ * Blocks path-traversal entries and optionally strips a shared top-level directory or subdir.
+ */
+export async function extractArchive(
+  input: string | Uint8Array,
+  dest: string,
+  options: ExtractArchiveOptions = {},
+): Promise<void> {
+  const sourceLabel =
+    options.source ?? (typeof input === 'string' ? input : 'archive');
+  const archive = new Bun.Archive(
+    typeof input === 'string' ? Bun.file(input) : input,
+  );
+  const entries = Array.from((await archive.files()).entries());
+
+  if (options.entryName) {
+    ensureParentDir(dest);
+    for (const [fileName, file] of entries) {
+      if (matchesZipEntry(fileName, options.entryName)) {
+        await Bun.write(dest, file);
+        return;
+      }
+    }
+    throw new Error(
+      `Could not find ${options.entryName} in archive ${sourceLabel}`,
+    );
+  }
+
+  const root = resolve(dest);
+  if (options.force && existsSync(root)) {
+    await rm(root, { recursive: true, force: true });
+  }
+  mkdirSync(root, { recursive: true });
+
+  let stripPrefix = '';
+  if (options.stripTopLevel && entries.length > 0) {
+    const firstSegs = entries.map(([name]) => {
+      const normalized = name.replace(/^\.\//, '').replace(/\\/g, '/');
+      const idx = normalized.indexOf('/');
+      return idx > 0 ? normalized.slice(0, idx + 1) : '';
+    });
+    const candidate = firstSegs[0] ?? '';
+    if (candidate && firstSegs.every((seg) => seg === candidate)) {
+      stripPrefix = candidate;
+    }
+  }
+
+  const subPrefix = options.subdir
+    ? `${options.subdir.replace(/^\/+|\/+$/g, '').replace(/\\/g, '/')}/`
+    : '';
+
+  for (const [rawName, file] of entries) {
+    const normalized = rawName.replace(/^\.\//, '').replace(/\\/g, '/');
+    let relPath =
+      stripPrefix && normalized.startsWith(stripPrefix)
+        ? normalized.slice(stripPrefix.length)
+        : normalized;
+    if (subPrefix) {
+      if (!relPath.startsWith(subPrefix)) continue;
+      relPath = relPath.slice(subPrefix.length);
+    }
+    if (!relPath || relPath.endsWith('/')) continue;
+
+    const targetPath = resolve(root, relPath);
+    if (!isSafeChildPath(root, targetPath)) {
+      throw new Error(
+        `Unsafe archive entry path "${rawName}" in "${sourceLabel}"`,
+      );
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    await Bun.write(targetPath, file);
+  }
+}
+
+/**
+ * Downloads an archive (ZIP or tar.gz), optionally verifies SHA-1 / SHA-256,
+ * and extracts it into `dest` via `extractArchive`.
+ */
+export async function downloadAndExtractArchive(
+  url: string,
+  dest: string,
+  options: DownloadArchiveOptions = {},
+): Promise<{ dir: string; sha256: string }> {
+  const fetcher = options.fetchImpl ?? fetch;
+  const res = await fetcher(url);
+  if (!res.ok) {
+    throw new Error(
+      `Failed to download archive "${url}": HTTP ${res.status} ${res.statusText}`,
+    );
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+
+  if (
+    options.sha1 &&
+    createHash('sha1').update(bytes).digest('hex') !==
+      options.sha1.trim().toLowerCase()
+  ) {
+    throw new Error(`SHA-1 mismatch for "${url}"`);
+  }
+  if (options.sha256 && actualSha256 !== options.sha256.trim().toLowerCase()) {
+    throw new Error(
+      `SHA-256 mismatch for "${url}": expected ${options.sha256.trim().toLowerCase()}, got ${actualSha256}`,
+    );
+  }
+
+  await extractArchive(bytes, dest, { ...options, source: url });
+  return { dir: dest, sha256: actualSha256 };
+}
+
 export async function extractEntryFromZip(
   zipPath: string,
   destFile: string,
   entryName: string,
 ): Promise<void> {
-  ensureParentDir(destFile);
-  const files = await new Bun.Archive(Bun.file(zipPath)).files();
-  for (const [fileName, file] of files) {
-    if (matchesZipEntry(fileName, entryName)) {
-      await Bun.write(destFile, file);
-      return;
-    }
-  }
-  throw new Error(`Could not find ${entryName} in archive ${zipPath}`);
-}
-
-export function extractEntryFromZipSync(
-  zipPath: string,
-  destFile: string,
-  entryName: string,
-): void {
-  ensureParentDir(destFile);
-  const zipBuf = readFileSync(zipPath);
-  for (const entry of parseZipEntries(zipBuf, zipPath)) {
-    if (matchesZipEntry(entry.fileName, entryName)) {
-      writeFileSync(destFile, readZipEntryData(zipBuf, zipPath, entry));
-      return;
-    }
-  }
-  throw new Error(`Could not find ${entryName} in archive ${zipPath}`);
+  return extractArchive(zipPath, destFile, { entryName });
 }
 
 export async function extractAllFromZip(
   zipPath: string,
   destDir: string,
 ): Promise<void> {
-  const root = resolve(destDir);
-  const sep = root.includes('\\') ? '\\' : '/';
-  mkdirSync(root, { recursive: true });
-  const files = await new Bun.Archive(Bun.file(zipPath)).files();
-  for (const [entryName, file] of files) {
-    if (entryName.endsWith('/') || entryName.endsWith('\\')) continue;
-    const targetPath = resolve(root, entryName);
-    if (targetPath !== root && !targetPath.startsWith(root + sep)) {
-      throw new Error(`Unsafe ZIP entry path: ${entryName}`);
-    }
-    mkdirSync(dirname(targetPath), { recursive: true });
-    await Bun.write(targetPath, file);
-  }
+  return extractArchive(zipPath, destDir);
 }
 
 export function resolveDepPath(
@@ -370,45 +361,6 @@ export async function resolveOrDownloadDep(
     return cacheDest;
   } finally {
     await rm(tempDir, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
-export function resolveOrDownloadDepSync(
-  dep: PackageDep,
-  packageDir?: string,
-  options: DownloadOptions = {},
-): string {
-  if (!options.force) {
-    const existing = resolveDepPath(dep, packageDir);
-    if (existing) return existing;
-  }
-
-  const cacheDest = join(getDepsCacheDir(), basename(dep.target));
-  const tempDir = join(
-    tmpdir(),
-    `exoproc-dep-sync-${randomBytes(6).toString('hex')}`,
-  );
-  mkdirSync(tempDir, { recursive: true });
-
-  try {
-    options.onProgress?.(`Fetching ${dep.name} into ${cacheDest}`);
-    if (dep.extractFromZip) {
-      const tempZip = join(tempDir, `${randomBytes(6).toString('hex')}.zip`);
-      downloadFileSync(dep.url, tempZip);
-      extractEntryFromZipSync(tempZip, cacheDest, dep.extractFromZip);
-    } else {
-      downloadFileSync(dep.url, cacheDest);
-    }
-
-    if (!verifyChecksum(cacheDest, dep)) {
-      rmSync(cacheDest, { force: true });
-      throw new Error(`Checksum verification failed for ${dep.name}`);
-    }
-
-    copyToPackageTarget(cacheDest, dep, packageDir);
-    return cacheDest;
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
   }
 }
 

@@ -3,14 +3,18 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { existsSync } from 'fs';
 import { CapstoneDef } from 'bun-capstone-abi/def';
-import { getDepsCacheDir, resolveOrDownloadDepSync } from 'exoproc-utils';
+import {
+  getDepsCacheDir,
+  resolveOrDownloadDep,
+  STANDARD_EXOPROC_DEPS,
+} from 'exoproc-utils';
 
 export { CapstoneDef };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-function findCapstoneDll(): string {
+async function findCapstoneDll(): Promise<string> {
   // 1. Check persistent central cache (~/.cache/exoproc/deps/capstone.dll)
   try {
     const cached = join(getDepsCacheDir(), 'capstone.dll');
@@ -41,18 +45,9 @@ function findCapstoneDll(): string {
     }
   }
 
-  // 3. Auto-download and cache on-demand on first use!
+  // 3. Auto-download and cache on-demand on first use
   try {
-    return resolveOrDownloadDepSync({
-      name: 'Capstone 4.0.2 (Windows x64)',
-      version: '4.0.2',
-      url: 'https://github.com/capstone-engine/capstone/releases/download/4.0.2/capstone-4.0.2-win64.zip',
-      target: 'capstone.dll',
-      extractFromZip: 'capstone.dll',
-      sha1: 'c87eb26c07bb923b6a04da3cbc31b49f64c0c59a',
-      sha256:
-        'f03321188a1615d044314b1183dcd9a7ffda09286c31c369d109165d4892dcbb',
-    });
+    return await resolveOrDownloadDep(STANDARD_EXOPROC_DEPS[0]!);
   } catch {}
 
   throw new Error(
@@ -61,6 +56,6 @@ function findCapstoneDll(): string {
 }
 
 export const CapstoneImpl = load({
-  dll: findCapstoneDll(),
+  dll: await findCapstoneDll(),
   dllFuncs: CapstoneDef,
 });

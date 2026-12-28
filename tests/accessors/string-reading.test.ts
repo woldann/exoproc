@@ -1,7 +1,7 @@
 import { expect, test, describe } from 'bun:test';
 import {
   cjitopen,
-  readStringSync,
+  readString,
   CType,
   localCallableMemoryAccessor,
 } from '../../packages/xffi/src/index.js';
@@ -12,30 +12,30 @@ import {
 } from '../../packages/accessors/src/index.js';
 
 describe('accessors > String Reading & Marshalling', () => {
-  test('should read null-terminated UTF-8 (ANSI) strings from memory', () => {
+  test('should read null-terminated UTF-8 (ANSI) strings from memory', async () => {
     const text = 'Merhaba Dünya!';
     const buf = Buffer.from(text + '\0', 'utf8');
     const addr = Number(bunPtr(buf));
 
-    expect(readStringSync(addr)).toBe(text);
-    expect(readStringSync(addr, { size: 7 })).toBe('Merhaba'); // with size limit
+    expect(await readString(addr)).toBe(text);
+    expect(await readString(addr, { size: 7 })).toBe('Merhaba'); // with size limit
   });
 
-  test('should read null-terminated UTF-16LE (Wide) strings with Turkish characters', () => {
+  test('should read null-terminated UTF-16LE (Wide) strings with Turkish characters', async () => {
     const text = 'Şekerli Çay İçelim!';
     const encoded = Buffer.from(text, 'utf16le');
     const withNull = Buffer.alloc(encoded.length + 2);
     encoded.copy(withNull);
     const addr = Number(bunPtr(withNull));
 
-    expect(readStringSync(addr, { encoding: 'utf16le' })).toBe(text);
-    expect(readStringSync(addr, { encoding: 'utf16le', size: 7 })).toBe(
+    expect(await readString(addr, { encoding: 'utf16le' })).toBe(text);
+    expect(await readString(addr, { encoding: 'utf16le', size: 7 })).toBe(
       'Şekerli',
     ); // with size limit
   });
 
-  test('should handle null pointer gracefully in string reading', () => {
-    expect(readStringSync(0)).toBe('');
+  test('should handle null pointer gracefully in string reading', async () => {
+    expect(await readString(0)).toBe('');
   });
 
   test('should automatically marshal string arguments using MarshallingCallableAccessor', async () => {

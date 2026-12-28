@@ -1,7 +1,7 @@
 import {
   InittableMiddlewareAccessor,
   RemoteCallableMemoryAccessor,
-  type ISyncCallableMemoryAccessor,
+  type ICallableMemoryAccessor,
   type CCallResult,
   type CFunction,
   normalizeType,
@@ -78,7 +78,7 @@ export class NThread extends InittableMiddlewareAccessor {
   >();
 
   constructor(
-    backend: ISyncCallableMemoryAccessor | number,
+    backend: ICallableMemoryAccessor | number,
     public readonly threadId: number,
     public readonly options: NThreadOptions = {},
     root: IHostAccessor,
@@ -450,7 +450,7 @@ export class NThread extends InittableMiddlewareAccessor {
 
   /** Factory function that constructs an NThread directly from a hibernated state. */
   static restoreFromState(
-    backendOrPid: ISyncCallableMemoryAccessor | number,
+    backendOrPid: ICallableMemoryAccessor | number,
     state: NThreadState,
     options: NThreadOptions = {},
     root?: IHostAccessor,

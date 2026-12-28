@@ -3,10 +3,7 @@ import { type DynamicCFunction } from './cfunction.js';
 import { createMachineCode } from './cmachinecode.js';
 import { Pattern } from './win/scanner.js';
 import { MemoryProtection } from './win/defines.js';
-import {
-  type ICallableMemoryAccessor,
-  type ISyncCallableMemoryAccessor,
-} from './iaccessor.js';
+import { type ICallableMemoryAccessor } from './iaccessor.js';
 import { type CCallResult } from './types.js';
 import { resolveAddress } from './ffi.js';
 
@@ -64,10 +61,8 @@ export interface Stub extends DynamicCFunction {
   shouldCloneForAccessor(accessor: any): boolean;
 
   machineCode(accessor: ICallableMemoryAccessor): Promise<number>;
-  machineCodeSync(accessor: any): number;
   cloneForAddress(address: number): Stub;
   call(accessor: ICallableMemoryAccessor, ...args: any[]): Promise<CCallResult>;
-  callSync(accessor: ISyncCallableMemoryAccessor, ...args: any[]): CCallResult;
 }
 
 // ---------------------------------------------------------------------------

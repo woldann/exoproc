@@ -240,7 +240,7 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
           return 1;
         }
 
-        const result = await this.backend.call(func, args);
+        const result = await this.backend.call(func, ...args);
         if (isTargetModule && Number(result) !== 0) {
           const hModuleBuf = await this.root.read(outPtr, 8);
           const hModule = hModuleBuf.readBigUInt64LE(0);
@@ -259,7 +259,7 @@ export class ProcessCacheAccessor extends InittableMiddlewareAccessor {
           return this.moduleHandleCache.get(moduleName)!;
         }
 
-        const result = await this.backend.call(func, args);
+        const result = await this.backend.call(func, ...args);
         if (isTargetModule && result && Number(result) !== 0) {
           this.moduleHandleCache.set(moduleName, BigInt(result));
         }

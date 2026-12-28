@@ -1,17 +1,6 @@
 import { ExoprocError } from 'exoproc-utils';
 
-abstract class BaseError extends ExoprocError {
-  constructor(
-    message: string,
-    options?: { data?: unknown; code?: string; cause?: Error },
-  ) {
-    super(message, options);
-  }
-}
-
-export class NShmError extends BaseError {}
-
-export class CreateFileMappingFailedError extends NShmError {
+export class CreateFileMappingFailedError extends ExoprocError {
   constructor(public readonly lastError: number) {
     super(
       `CreateFileMappingA failed in target process (GetLastError=${lastError})`,
@@ -19,7 +8,7 @@ export class CreateFileMappingFailedError extends NShmError {
   }
 }
 
-export class OpenDummyProcessFailedError extends NShmError {
+export class OpenDummyProcessFailedError extends ExoprocError {
   constructor(
     public readonly pid: number,
     public readonly lastError: number,
@@ -31,7 +20,7 @@ export class OpenDummyProcessFailedError extends NShmError {
   }
 }
 
-export class DuplicateHandleFailedError extends NShmError {
+export class DuplicateHandleFailedError extends ExoprocError {
   constructor(
     public readonly lastError: number,
     public readonly inTarget: boolean,
@@ -42,7 +31,7 @@ export class DuplicateHandleFailedError extends NShmError {
   }
 }
 
-export class MapViewOfFileFailedError extends NShmError {
+export class MapViewOfFileFailedError extends ExoprocError {
   constructor(
     public readonly lastError: number,
     public readonly inTarget: boolean,

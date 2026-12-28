@@ -105,7 +105,7 @@ describe('HostAccessor Pipeline Blueprint and Hibernation', () => {
     } catch {}
   }, 40000);
 
-  test('HostAccessor.loadSession reads session file accurately', () => {
+  test('HostAccessor.loadSession reads session file accurately', async () => {
     const proc = getGlobalDummyProcess();
     const filePath = getTempPath('sync');
 
@@ -114,11 +114,11 @@ describe('HostAccessor Pipeline Blueprint and Hibernation', () => {
     });
     accessor.setSessionMetadata('customKey', 42);
 
-    const writtenPath = accessor.saveToFileSync(filePath);
+    const writtenPath = await accessor.saveToFile(filePath);
     expect(writtenPath).toBe(filePath);
     expect(existsSync(filePath)).toBe(true);
 
-    const loaded = HostAccessor.loadSession(filePath);
+    const loaded = await HostAccessor.loadSession(filePath);
     expect(loaded.version).toBe(2);
     expect(loaded.processId).toBe(proc.pid);
     expect(loaded.metadata?.customKey).toBe(42);

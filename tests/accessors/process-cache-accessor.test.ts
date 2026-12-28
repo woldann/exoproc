@@ -1,6 +1,6 @@
 import { expect, test, describe } from 'bun:test';
 import {
-  AbstractSyncCallableMemoryAccessor,
+  AbstractCallableMemoryAccessor,
   type CFunction,
   type CCallResult,
   type AddressLike,
@@ -19,46 +19,45 @@ describe('accessors > ProcessCacheAccessor', () => {
     let callCount = 0;
     const writeMemory = new Map<number, Buffer>();
 
-    // Mock backend accessor -- only the truly abstract sync members need
-    // overriding; AbstractSyncCallableMemoryAccessor supplies enableDebug/
-    // disableDebug/allocNear(Sync)/the typed scalar read*/write* helpers/the
-    // async read/write/alloc/.../call twins (each forwards to its Sync version).
-    class MockBackend extends AbstractSyncCallableMemoryAccessor {
-      readSync(addr: AddressLike, size: number, offset = 0): Buffer {
+    // Mock backend accessor -- only the truly abstract async members need
+    // overriding; AbstractCallableMemoryAccessor supplies enableDebug/
+    // disableDebug/allocNear and the typed scalar read*/write* helpers.
+    class MockBackend extends AbstractCallableMemoryAccessor {
+      async read(addr: AddressLike, size: number, offset = 0): Promise<Buffer> {
         const addrVal = resolveAddress(addr) + offset;
         return writeMemory.get(addrVal) || Buffer.alloc(size);
       }
-      writeSync(
+      async write(
         addr: AddressLike,
         data: Buffer | Uint8Array,
         offset = 0,
-      ): number {
+      ): Promise<number> {
         const addrVal = resolveAddress(addr) + offset;
         const buf = data instanceof Buffer ? data : Buffer.from(data);
         writeMemory.set(addrVal, buf);
         return buf.length;
       }
-      allocSync(): AddressLike {
+      async alloc(): Promise<AddressLike> {
         // Return a dummy heap address
         return 0x900000;
       }
-      freeSync(): boolean {
+      async free(): Promise<boolean> {
         return true;
       }
-      protectSync(): number {
+      async protect(): Promise<number> {
         return 0;
       }
-      querySync(): MemoryBasicInformation {
+      async query(): Promise<MemoryBasicInformation> {
         return new MemoryBasicInformation();
       }
-      machineCodeSync(): never {
+      async machineCode(): Promise<never> {
         throw new Error('machineCode not implemented in this mock');
       }
       // eslint-disable-next-line require-yield
-      *scanSync(): Generator<never> {
+      async *scan(): AsyncGenerator<never> {
         throw new Error('scan not implemented in this mock');
       }
-      callSync(func: CFunction, args: any[]): CCallResult {
+      async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
         callCount++;
         const funcAddr = resolveAddress(func.ptr);
         const getModuleHandleExAAddr = resolveAddress(
@@ -156,33 +155,33 @@ describe('accessors > ProcessCacheAccessor', () => {
 
   test('should intercept GetCurrentProcess and GetCurrentProcessId', async () => {
     let callCount = 0;
-    class MockBackend extends AbstractSyncCallableMemoryAccessor {
-      readSync(): Buffer {
+    class MockBackend extends AbstractCallableMemoryAccessor {
+      async read(): Promise<Buffer> {
         return Buffer.alloc(0);
       }
-      writeSync(): number {
+      async write(): Promise<number> {
         return 0;
       }
-      allocSync(): AddressLike {
+      async alloc(): Promise<AddressLike> {
         return 0;
       }
-      freeSync(): boolean {
+      async free(): Promise<boolean> {
         return true;
       }
-      protectSync(): number {
+      async protect(): Promise<number> {
         return 0;
       }
-      querySync(): MemoryBasicInformation {
+      async query(): Promise<MemoryBasicInformation> {
         return new MemoryBasicInformation();
       }
-      machineCodeSync(): never {
+      async machineCode(): Promise<never> {
         throw new Error('machineCode not implemented in this mock');
       }
       // eslint-disable-next-line require-yield
-      *scanSync(): Generator<never> {
+      async *scan(): AsyncGenerator<never> {
         throw new Error('scan not implemented in this mock');
       }
-      callSync(): CCallResult {
+      async call(): Promise<CCallResult> {
         callCount++;
         return 0;
       }

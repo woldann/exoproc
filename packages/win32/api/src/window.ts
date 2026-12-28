@@ -1,12 +1,11 @@
 import { User32Impl } from 'bun-xffi';
 type HWND = bigint;
-import { FFIType } from 'bun:ffi';
+import { FFIType, ptr } from 'bun:ffi';
 import { type Rect, type GUIThreadInfo } from 'bun-xffi';
 import { Handle } from './handle.js';
 import { decodeString } from './decoding.js';
 import { encodeStringW } from './encoding.js';
 import { cjitopen } from 'bun-xffi';
-import { currentProcess } from './process.js';
 
 // EnumWindowsProc callback — compiled via TCC (bun:ffi cc)
 // Args: rcx = hwnd, rdx = lParam (pointer to struct: { uint32 index, uint32 capacity, uint64 hwnds[] })
@@ -211,18 +210,11 @@ export class Window extends Handle {
 
     // 2. Also run EnumWindows to catch any top-level windows not in FindWindowExW chain
     const memSize = 8 + maxHwnds * 8;
-    const addr = currentProcess.memory.allocSync(memSize);
+    const readBuf = Buffer.alloc(memSize);
+    readBuf.writeUInt32LE(0, 0); // index = 0
+    readBuf.writeUInt32LE(maxHwnds, 4); // capacity = maxHwnds
 
-    const initBuf = Buffer.alloc(memSize);
-    initBuf.writeUInt32LE(0, 0); // index = 0
-    initBuf.writeUInt32LE(maxHwnds, 4); // capacity = maxHwnds
-
-    currentProcess.memory.writeSync(addr, initBuf);
-
-    User32Impl.EnumWindows(getEnumWindowsProcFn().ptr, addr as any);
-
-    const readBuf = currentProcess.memory.readSync(addr, memSize);
-    currentProcess.memory.freeSync(addr);
+    User32Impl.EnumWindows(getEnumWindowsProcFn().ptr, ptr(readBuf) as any);
 
     const resultCount = Math.min(readBuf.readUInt32LE(0), maxHwnds);
 

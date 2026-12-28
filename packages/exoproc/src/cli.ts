@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
   intro,
@@ -163,37 +162,6 @@ function parseContextFlags(args: string[]): {
 async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   let cmd = args[0];
   const isJson = args.includes('--json');
-
-  if (cmd === '__internal_download' || cmd === '__download') {
-    const url = args[1];
-    const destPath = args[2];
-    if (!url || !destPath) {
-      console.error('__internal_download missing args:', {
-        args,
-        argv: process.argv,
-      });
-      process.exit(1);
-    }
-    try {
-      const res = await fetch(url);
-      if (!res.ok) {
-        console.error(
-          `__internal_download HTTP ${res.status}: ${res.statusText}`,
-        );
-        process.exit(1);
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
-      const dir = dirname(destPath);
-      if (dir && dir !== '.' && !existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
-      }
-      writeFileSync(destPath, buf);
-      process.exit(0);
-    } catch (err: any) {
-      console.error('__internal_download error:', err);
-      process.exit(1);
-    }
-  }
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
     printHelp();

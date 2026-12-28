@@ -206,7 +206,7 @@ export class WorkerLocalAccessor
     this.pending.clear();
   }
 
-  async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
+  override async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
     const worker = await this.ensureWorker();
     const id = this.nextId++;
     const fnAddr = BigInt(resolveAddress(func));

@@ -12,7 +12,6 @@ export {
   AccessorSealedError,
   HostAccessor,
   withFileLock,
-  withFileLockSync,
   type HostAccessorSession,
   type LayerDescriptor,
 } from './host.js';

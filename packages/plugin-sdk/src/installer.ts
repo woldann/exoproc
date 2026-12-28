@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+import { downloadAndExtractArchive } from 'exoproc-utils';
 import {
   getGlobalPluginsConfigPath,
   getGlobalPluginsDir,
@@ -235,73 +235,13 @@ export async function downloadAndExtractTarball(
     fetchImpl?: typeof fetch;
   },
 ): Promise<{ dir: string; sha256: string }> {
-  const fetcher = opts.fetchImpl ?? fetch;
-  const res = await fetcher(url);
-  if (!res.ok) {
-    throw new Error(
-      `Failed to download plugin tarball "${url}": HTTP ${res.status} ${res.statusText}`,
-    );
-  }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const actualSha = createHash('sha256').update(bytes).digest('hex');
-
-  if (opts.sha256) {
-    const expected = opts.sha256.trim().toLowerCase();
-    if (actualSha !== expected) {
-      throw new Error(
-        `SHA-256 mismatch for "${url}": expected ${expected}, got ${actualSha}`,
-      );
-    }
-  }
-
-  if (opts.force && existsSync(opts.dir)) {
-    rmSync(opts.dir, { recursive: true, force: true });
-  }
-  mkdirSync(opts.dir, { recursive: true });
-
-  const archive = new Bun.Archive(bytes);
-  const files = await archive.files();
-  const entries = Array.from(files.entries());
-
-  // Mirror `tar --strip-components=1` when every file shares one top-level folder.
-  let stripPrefix = '';
-  if (entries.length > 0) {
-    const firstSegs = entries.map(([name]) => {
-      const normalized = name.replace(/^\.\//, '').replace(/\\/g, '/');
-      const idx = normalized.indexOf('/');
-      return idx > 0 ? normalized.slice(0, idx + 1) : '';
-    });
-    const candidate = firstSegs[0] ?? '';
-    if (candidate && firstSegs.every((seg) => seg === candidate)) {
-      stripPrefix = candidate;
-    }
-  }
-
-  const subPrefix = opts.subdir
-    ? `${opts.subdir.replace(/^\/+|\/+$/g, '').replace(/\\/g, '/')}/`
-    : '';
-
-  for (const [rawName, file] of entries) {
-    const normalized = rawName.replace(/^\.\//, '').replace(/\\/g, '/');
-    let relPath =
-      stripPrefix && normalized.startsWith(stripPrefix)
-        ? normalized.slice(stripPrefix.length)
-        : normalized;
-    if (subPrefix) {
-      if (!relPath.startsWith(subPrefix)) continue;
-      relPath = relPath.slice(subPrefix.length);
-    }
-    if (!relPath || relPath.endsWith('/')) continue;
-
-    const targetPath = resolve(opts.dir, relPath);
-    if (!isInsideDir(opts.dir, targetPath)) {
-      throw new Error(`Unsafe tarball entry path "${rawName}" in "${url}"`);
-    }
-    mkdirSync(dirname(targetPath), { recursive: true });
-    await Bun.write(targetPath, file);
-  }
-
-  return { dir: opts.dir, sha256: actualSha };
+  return downloadAndExtractArchive(url, opts.dir, {
+    sha256: opts.sha256,
+    force: opts.force,
+    subdir: opts.subdir,
+    stripTopLevel: true,
+    fetchImpl: opts.fetchImpl,
+  });
 }
 
 export interface InstallAdapters {

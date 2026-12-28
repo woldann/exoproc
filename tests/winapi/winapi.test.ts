@@ -74,21 +74,20 @@ describe('WinAPI Package Tests', () => {
       expect(process.is64Bit()).toBe(true);
     });
 
-    test('memory read/write on local process accessor should work (Sync)', () => {
+    test('memory read/write on local process accessor should work', async () => {
       const process = Native.currentProcess;
       const mem = process.memory;
 
-      // Allocate, write, read, and free memory synchronously
-      const addr = mem.allocSync(1024);
+      const addr = await mem.alloc(1024);
       expect(addr).not.toBeNull();
 
       const testBuffer = Buffer.from([1, 2, 3, 4, 5]);
-      mem.writeSync(addr, testBuffer);
+      await mem.write(addr, testBuffer);
 
-      const readBuffer = Buffer.from(mem.readSync(addr, 5));
+      const readBuffer = Buffer.from(await mem.read(addr, 5));
       expect(readBuffer).toEqual(testBuffer);
 
-      mem.freeSync(addr, 1024);
+      await mem.free(addr, 1024);
     });
 
     test('memory pattern scan on remote process accessor should work', async () => {

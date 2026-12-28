@@ -3,9 +3,7 @@ import { ptr as bunPtr } from 'bun:ffi';
 import {
   localMemoryAccessor,
   localCallableMemoryAccessor,
-  AbstractSyncMemoryAccessor,
   AbstractMemoryAccessor,
-  AbstractSyncCallableMemoryAccessor,
   AbstractCallableMemoryAccessor,
   RemoteProcessMemoryAccessor,
   resolveAddress,
@@ -21,15 +19,15 @@ import {
 } from '../../packages/xffi/src/index';
 import { getGlobalDummyProcess } from 'exoproc-dummy';
 describe('xffi > MemoryAccessor and Custom Accessors', () => {
-  test('should support allocating and freeing memory using localMemoryAccessor', () => {
-    const addr = localMemoryAccessor.allocSync(16);
+  test('should support allocating and freeing memory using localMemoryAccessor', async () => {
+    const addr = await localMemoryAccessor.alloc(16);
     expect(addr).toBeGreaterThan(0);
 
     // Write some data and read it back
-    localMemoryAccessor.writeInt32Sync(addr, 123456);
-    expect(localMemoryAccessor.readInt32Sync(addr)).toBe(123456);
+    await localMemoryAccessor.writeInt32(addr, 123456);
+    expect(await localMemoryAccessor.readInt32(addr)).toBe(123456);
 
-    localMemoryAccessor.freeSync(addr);
+    await localMemoryAccessor.free(addr);
   });
 
   test('should route remote process operations through a real process', async () => {
@@ -44,18 +42,18 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
 
     // Test Struct over remote-read Buffer
     const PointStruct = struct({ x: 'i32', y: 'i32' });
-    const remoteAddr = remote.allocSync(PointStruct.size);
+    const remoteAddr = await remote.alloc(PointStruct.size);
     const point = new PointStruct({ x: 100, y: 200 });
-    remote.writeSync(remoteAddr, point.toBuffer());
+    await remote.write(remoteAddr, point.toBuffer());
 
     const readBack = new PointStruct(
-      remote.readSync(remoteAddr, PointStruct.size),
+      await remote.read(remoteAddr, PointStruct.size),
     );
     expect(readBack.x).toBe(100);
     expect(readBack.y).toBe(200);
 
     // Cleanup
-    remote.freeSync(remoteAddr);
+    await remote.free(remoteAddr);
     remote.close();
   });
 
@@ -63,22 +61,14 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     if (process.platform !== 'win32') return;
 
     // Drive protect/query against a *real* dedicated page in a remote process
-    // rather than `localMemoryAccessor.allocSync(4096)`. A non-executable local
-    // allocation with no fixed address returns CRT `malloc()`'d heap memory
-    // (see LocalMemoryAccessor.allocSync in accessor.ts), and `malloc()`'d
-    // pointers are not page-aligned. Calling VirtualProtect on one toggles the
-    // protection of the entire heap *page* it happens to sit on -- a page
-    // shared with adjacent CRT allocations and metadata -- to READONLY and back,
-    // and then `free()`s it. That corrupts the local heap, and on GitHub
-    // Actions' virtualized Wine runners it is fatal (CLAUDE.md issue #5: local
-    // memory ops are unreliable there, never on real hardware or a local Wine).
-    // It was the deterministic segfault that always struck right here, after
-    // this file's remote test printed (pass) -- the crash is this test starting,
-    // not the previous test's teardown. `VirtualAllocEx` hands back a dedicated,
-    // page-aligned region, so protect/query/free touch nothing but that page,
-    // which is exactly the "drive it through a real process" pattern issue #5
-    // prescribes (and VirtualProtectEx/VirtualQueryEx are already proven on CI
-    // by the winapi remote-scan and struct tests).
+    // rather than `localMemoryAccessor.alloc(4096)`. A non-executable local
+    // allocation with no fixed address returns CRT `malloc()`'d heap memory,
+    // and `malloc()`'d pointers are not page-aligned. Calling VirtualProtect
+    // on one toggles the protection of the entire heap *page* it happens to
+    // sit on -- a page shared with adjacent CRT allocations and metadata -- to
+    // READONLY and back, and then `free()`s it. That corrupts the local heap.
+    // `VirtualAllocEx` hands back a dedicated, page-aligned region, so
+    // protect/query/free touch nothing but that page.
     const tp = getGlobalDummyProcess();
 
     const remote = new RemoteProcessMemoryAccessor(tp.pid, {
@@ -86,19 +76,19 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       closeHandle: false,
     });
 
-    const addr = remote.allocSync(4096); // VirtualAllocEx -> PAGE_READWRITE page
+    const addr = await remote.alloc(4096); // VirtualAllocEx -> PAGE_READWRITE page
 
     // VirtualProtectEx to PAGE_READONLY (2); returns the old protection.
-    const oldProtect = remote.protectSync(addr, 4096, 2);
+    const oldProtect = await remote.protect(addr, 4096, 2);
     expect(oldProtect).toBeGreaterThan(0);
 
-    const info = remote.querySync(addr);
+    const info = await remote.query(addr);
     expect(info).not.toBeNull();
     expect(info.Protect).toBe(2);
 
     // Restore protection and free the region.
-    remote.protectSync(addr, 4096, oldProtect);
-    remote.freeSync(addr);
+    await remote.protect(addr, 4096, oldProtect);
+    await remote.free(addr);
 
     remote.close();
   });
@@ -318,7 +308,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     ).toBe('World');
   });
 
-  test('should support synchronous and asynchronous function execution via callable memory accessors', async () => {
+  test('should support asynchronous function execution via callable memory accessors', async () => {
     // Import standard libc strlen to get a real function pointer
     const libc = cimport({
       strlen: {
@@ -330,63 +320,24 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     const strlen = libc.symbols.strlen;
     expect(strlen.address).not.toBe(0);
 
-    // 1. Verify localCallableMemoryAccessor implements ISyncCallableMemoryAccessor
-    const valSync = localCallableMemoryAccessor.callSync(
-      strlen,
-      'Hello World!',
-    );
-    expect(valSync).toBe(12n);
-
-    // 2. Verify localCallableMemoryAccessor implements ICallableMemoryAccessor
+    // 1. Verify localCallableMemoryAccessor implements ICallableMemoryAccessor
     const valAsync = await localCallableMemoryAccessor.call(
       strlen,
       'Hello World!',
     );
     expect(valAsync).toBe(12n);
 
-    // 3. Verify passing explicit argTypes
-    const valSyncExplicit = localCallableMemoryAccessor.callSync(
+    // 2. Verify another string call
+    const valExplicit = await localCallableMemoryAccessor.call(
       strlen,
       'Merhaba',
     );
-    expect(valSyncExplicit).toBe(7n);
+    expect(valExplicit).toBe(7n);
 
     libc.close();
   });
 
-  test('should support implementing custom sync and async callable memory accessors', async () => {
-    class CustomSyncCallableAccessor extends AbstractSyncCallableMemoryAccessor {
-      readSync() {
-        return Buffer.alloc(0);
-      }
-      writeSync() {
-        return 0;
-      }
-      allocSync() {
-        return 0;
-      }
-      freeSync() {
-        return true;
-      }
-      protectSync() {
-        return 0;
-      }
-      querySync(): never {
-        throw new Error('query failed');
-      }
-      machineCodeSync(): never {
-        throw new Error('machineCodeSync not implemented in this mock');
-      }
-      // eslint-disable-next-line require-yield
-      *scanSync(): Generator<never> {
-        throw new Error('scanSync not implemented in this mock');
-      }
-
-      callSync(func: any, ...args: any[]) {
-        return `sync-called-${Number(func)}-with-${args.join(',')}`;
-      }
-    }
-
+  test('should support implementing custom callable memory accessors', async () => {
     class CustomAsyncCallableAccessor extends AbstractCallableMemoryAccessor {
       async read() {
         return Buffer.alloc(0);
@@ -419,115 +370,21 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       }
     }
 
-    const syncAccessor = new CustomSyncCallableAccessor(-1);
     const asyncAccessor = new CustomAsyncCallableAccessor(-1);
-
-    expect('readSync' in syncAccessor).toBe(true);
     expect('readSync' in asyncAccessor).toBe(false);
-
-    const resSync = syncAccessor.callSync(0x1000, 'arg1', 42);
-    expect(resSync).toBe('sync-called-4096-with-arg1,42');
 
     const resAsync = await asyncAccessor.call(0x2000, 'arg2', 99);
     expect(resAsync).toBe('async-called-8192-with-arg2,99');
   });
 
-  test('should support automatic promise-resolved async fallbacks on a custom sync memory accessor', async () => {
-    const store = new Map<number, number>();
-    class MyCustomSyncAccessor extends AbstractSyncMemoryAccessor {
-      readSync(address: AddressLike, size: number, offset = 0): Buffer {
-        const addr = Number(resolveAddress(address)) + offset;
-        const buf = Buffer.alloc(size);
-        for (let i = 0; i < size; i++) {
-          buf.writeUInt8(store.get(addr + i) || 0, i);
-        }
-        return buf;
-      }
-
-      writeSync(
-        address: AddressLike,
-        data: Buffer | Uint8Array,
-        offset = 0,
-      ): number {
-        const addr = Number(resolveAddress(address)) + offset;
-        for (let i = 0; i < data.byteLength; i++) {
-          store.set(addr + i, data[i]!);
-        }
-        return data.byteLength;
-      }
-
-      allocSync(_size: number) {
-        return 0xb0000000;
-      }
-      freeSync(_address: AddressLike) {
-        return true;
-      }
-      protectSync(_address: AddressLike, _size: number, _newProtect: number) {
-        return 0;
-      }
-      querySync(_address: AddressLike): never {
-        throw new Error(`query failed for ${String(_address)}`);
-      }
-      machineCodeSync(): never {
-        throw new Error('machineCodeSync not implemented in this mock');
-      }
-      // eslint-disable-next-line require-yield
-      *scanSync(): Generator<never> {
-        throw new Error('scanSync not implemented in this mock');
-      }
-    }
-
-    const accessor = new MyCustomSyncAccessor(-1);
-
-    // Verify that calling the inherited async methods on the custom sync accessor actually routes to sync methods and resolves via Promises
-    const allocRes = await accessor.alloc(100);
-    expect(allocRes).toBe(0xb0000000);
-
-    const writeRes = await accessor.write(
-      0xb0001000,
-      Buffer.from([10, 20, 30]),
-    );
-    expect(writeRes).toBe(3);
-
-    const readRes = await accessor.read(0xb0001000, 3);
-    expect(readRes).toEqual(Buffer.from([10, 20, 30]));
-
-    // Verify it works cleanly with a Struct wrapping the read Buffer
-    const MyPair = struct({
-      first: 'u8',
-      second: 'u8',
-    });
-    const myStruct = new MyPair(readRes);
-    expect(myStruct.first).toBe(10);
-    expect(myStruct.second).toBe(20);
-
-    myStruct.first = 99;
-    myStruct.second = 101;
-    await accessor.write(0xb0001000, myStruct.toBuffer());
-
-    const updated = new MyPair(await accessor.read(0xb0001000, MyPair.size));
-    expect(updated.first).toBe(99);
-    expect(updated.second).toBe(101);
-  });
-
-  test('should support scanSync and scan on local memory using localMemoryAccessor', async () => {
+  test('should support scan on local memory using localMemoryAccessor', async () => {
     const size = 100;
-    const addr = localMemoryAccessor.allocSync(size);
+    const addr = await localMemoryAccessor.alloc(size);
     expect(addr).toBeGreaterThan(0);
 
     const patternBytes = Buffer.from([0x12, 0x34, 0x56, 0x78, 0x9a]);
-    localMemoryAccessor.writeSync(resolveAddress(addr) + 20, patternBytes);
+    await localMemoryAccessor.write(resolveAddress(addr) + 20, patternBytes);
 
-    // 1. Test scanSync
-    const resultsSync = Array.from(
-      localMemoryAccessor.scanSync(addr, size, '12 34 56 78 9A'),
-    );
-    expect(resultsSync).toHaveLength(1);
-    expect(BigInt(resolveAddress(resultsSync[0]))).toBe(
-      BigInt(resolveAddress(addr)) + 20n,
-    );
-
-    // 2. Test scan (async)
     const resultsAsync: bigint[] = [];
     for await (const val of localMemoryAccessor.scan(
       addr,
@@ -539,7 +396,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     expect(resultsAsync).toHaveLength(1);
     expect(resultsAsync[0]).toBe(BigInt(resolveAddress(addr)) + 20n);
 
-    localMemoryAccessor.freeSync(addr);
+    await localMemoryAccessor.free(addr);
   });
 
   test('should support running machineCode via cmachinecode + accessor.call', async () => {
@@ -549,11 +406,6 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       args: ['i32', 'i32'],
     });
 
-    // sync
-    const resultSync = localCallableMemoryAccessor.callSync(sc, 40, 2);
-    expect(resultSync).toBe(42);
-
-    // async
     const resultAsync = await localCallableMemoryAccessor.call(sc, 40, 2);
     expect(resultAsync).toBe(42);
   });
@@ -584,15 +436,5 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       7,
     );
     expect(valAccessorCall).toBe(42);
-
-    // 5. Test sync version
-    const remoteAddrSync = localCallableMemoryAccessor.machineCodeSync(localSc);
-    const remoteScSync = localSc.cloneForAddress(remoteAddrSync);
-    const valSyncCall = remoteScSync.callSync(
-      localCallableMemoryAccessor,
-      10,
-      5,
-    );
-    expect(valSyncCall).toBe(50);
   });
 });

@@ -1,60 +1,19 @@
 import { ExoprocError } from 'exoproc-utils';
 import type { NativePointer } from 'bun-xffi';
 
-// ── Base ──────────────────────────────────────────────────────────────────────
-
-abstract class BaseError extends ExoprocError {
-  constructor(
-    message: string,
-    options?: { data?: unknown; code?: string; cause?: Error },
-  ) {
-    super(message, options);
-  }
-}
-
-// ── Handle errors ─────────────────────────────────────────────────────────────
-
-/**
- * Base class for all handle-related errors.
- */
-export class HandleError extends BaseError {}
-
-/**
- * Thrown when an invalid handle is provided to a constructor.
- */
-export class InvalidHandleError extends HandleError {
+export class InvalidHandleError extends ExoprocError {
   constructor() {
     super('Invalid handle');
   }
 }
 
-// ── Process errors ────────────────────────────────────────────────────────────
-
-/**
- * Base class for all process-related errors.
- */
-export class ProcessError extends BaseError {}
-
-// ── Thread errors ─────────────────────────────────────────────────────────────
-
-/**
- * Base class for all thread-related errors.
- */
-export class ThreadError extends BaseError {}
-
-/**
- * Thrown when an operation is attempted on a closed thread handle.
- */
-export class ThreadClosedError extends ThreadError {
+export class ThreadClosedError extends ExoprocError {
   constructor() {
     super('Thread handle is closed');
   }
 }
 
-/**
- * Thrown when OpenThread fails for a given thread ID.
- */
-export class ThreadOpenError extends ThreadError {
+export class ThreadOpenError extends ExoprocError {
   public readonly tid: number;
 
   constructor(tid: number) {
@@ -63,10 +22,7 @@ export class ThreadOpenError extends ThreadError {
   }
 }
 
-/**
- * Thrown when CreateThread fails.
- */
-export class CreateLocalThreadError extends ThreadError {
+export class CreateLocalThreadError extends ExoprocError {
   public readonly address: NativePointer;
 
   constructor(address: NativePointer) {
@@ -75,80 +31,49 @@ export class CreateLocalThreadError extends ThreadError {
   }
 }
 
-/**
- * Thrown when SuspendThread returns an error sentinel (0xFFFFFFFF).
- */
-export class SuspendThreadError extends ThreadError {
+export class SuspendThreadError extends ExoprocError {
   constructor() {
     super('SuspendThread failed');
   }
 }
 
-/**
- * Thrown when ResumeThread returns an error sentinel (0xFFFFFFFF).
- */
-export class ResumeThreadError extends ThreadError {
+export class ResumeThreadError extends ExoprocError {
   constructor() {
     super('ResumeThread failed');
   }
 }
 
-/**
- * Thrown when GetThreadContext fails.
- */
-export class GetContextError extends ThreadError {
+export class GetContextError extends ExoprocError {
   constructor() {
     super('GetThreadContext failed');
   }
 }
 
-/**
- * Thrown when SetThreadContext fails.
- */
-export class SetContextError extends ThreadError {
+export class SetContextError extends ExoprocError {
   constructor() {
     super('SetThreadContext failed');
   }
 }
 
-/**
- * Thrown when GetExitCodeThread fails.
- */
-export class GetExitCodeError extends ThreadError {
+export class GetExitCodeError extends ExoprocError {
   constructor() {
     super('GetExitCodeThread failed');
   }
 }
 
-/**
- * Thrown when TerminateThread fails.
- */
-export class TerminateThreadError extends ThreadError {
+export class TerminateThreadError extends ExoprocError {
   constructor() {
     super('TerminateThread failed');
   }
 }
 
-// ── Module errors ─────────────────────────────────────────────────────────────
-
-/**
- * Base class for all module-related errors.
- */
-export class ModuleError extends BaseError {}
-
-/**
- * Thrown when an operation is attempted on a closed module handle.
- */
-export class ModuleClosedError extends ModuleError {
+export class ModuleClosedError extends ExoprocError {
   constructor() {
     super('Module handle is closed');
   }
 }
 
-/**
- * Thrown when GetModuleHandle cannot find the requested module.
- */
-export class ModuleNotFoundError extends ModuleError {
+export class ModuleNotFoundError extends ExoprocError {
   public readonly moduleName: string;
 
   constructor(moduleName: string) {
@@ -157,10 +82,7 @@ export class ModuleNotFoundError extends ModuleError {
   }
 }
 
-/**
- * Thrown when GetModuleInformation fails.
- */
-export class ModuleInfoError extends ModuleError {
+export class ModuleInfoError extends ExoprocError {
   public readonly moduleName: string;
 
   constructor(moduleName: string) {
@@ -169,10 +91,7 @@ export class ModuleInfoError extends ModuleError {
   }
 }
 
-/**
- * Thrown when GetProcAddress cannot find the requested export.
- */
-export class ProcAddressError extends ModuleError {
+export class ProcAddressError extends ExoprocError {
   public readonly procName: string;
 
   constructor(procName: string) {
@@ -181,41 +100,25 @@ export class ProcAddressError extends ModuleError {
   }
 }
 
-export class ProcessClosedError extends ProcessError {
+export class ProcessClosedError extends ExoprocError {
   constructor() {
     super('Process handle is closed');
   }
 }
 
-/**
- * Thrown when OpenProcess fails for a given PID.
- */
-export class ProcessOpenError extends ProcessError {
+export class ProcessOpenError extends ExoprocError {
   constructor(public readonly pid: number) {
     super(`Failed to open process ${pid}`);
   }
 }
 
-/**
- * Thrown when CreateRemoteThread fails.
- */
-export class CreateThreadError extends ProcessError {
+export class CreateThreadError extends ExoprocError {
   constructor(public readonly address: NativePointer) {
     super(`CreateRemoteThread failed at ${address.toString()}`);
   }
 }
 
-// ── Snapshot errors ───────────────────────────────────────────────────────────
-
-/**
- * Base class for all snapshot-related errors.
- */
-export class SnapshotError extends BaseError {}
-
-/**
- * Thrown when the user iterates a snapshot type that was not requested in flags.
- */
-export class InvalidSnapshotFlagError extends SnapshotError {
+export class InvalidSnapshotFlagError extends ExoprocError {
   public readonly requiredFlag: string;
 
   constructor(requiredFlag: string) {

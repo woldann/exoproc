@@ -216,7 +216,7 @@ describe('createAccessor', () => {
       const marker = Buffer.from('createAccessor shared memory!\0');
       await memory.write(addr, marker);
 
-      const seenInTarget = raw.readSync(addr, marker.byteLength);
+      const seenInTarget = await raw.read(addr, marker.byteLength);
       expect(seenInTarget.toString()).toBe(marker.toString());
     } finally {
       raw.close();
@@ -245,7 +245,7 @@ describe('createAccessor', () => {
       const marker = Buffer.from('processAllThreadIds shared memory!\0');
       await memory.write(addr, marker);
 
-      const seenInTarget = raw.readSync(addr, marker.byteLength);
+      const seenInTarget = await raw.read(addr, marker.byteLength);
       expect(seenInTarget.toString()).toBe(marker.toString());
     } finally {
       raw.close();
@@ -328,8 +328,8 @@ describe('createAccessor + StructArena (level 2 / sharedMemory: true)', () => {
 
       // Verify cross-process from outside memory.run(): player.address is the
       // target process's REAL virtual address!
-      expect(raw.readSync(playerAddr, 4).readInt32LE(0)).toBe(65);
-      expect(raw.readSync(playerAddr, 4, 4).readInt32LE(0)).toBe(50);
+      expect((await raw.read(playerAddr, 4)).readInt32LE(0)).toBe(65);
+      expect((await raw.read(playerAddr, 4, 4)).readInt32LE(0)).toBe(50);
 
       // Disposing returns the slot to NShmArena and revokes the view.
       player.dispose();

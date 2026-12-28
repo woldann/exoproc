@@ -9,15 +9,15 @@ import {
 } from '../win/defines.js';
 import { Pattern } from '../win/scanner.js';
 import type { CMachineCode } from '../cmachinecode.js';
-import type { ISyncMemoryAccessor } from '../iaccessor.js';
-import { AbstractSyncMemoryAccessor } from './abstract.js';
+import { AbstractMemoryAccessor } from './abstract.js';
 
-export class RemoteMemoryAccessor
-  extends AbstractSyncMemoryAccessor
-  implements ISyncMemoryAccessor
-{
+/**
+ * Pure-async accessor over an external process using Win32 process memory APIs
+ * (`ReadProcessMemory`, `WriteProcessMemory`, `VirtualAllocEx`, `VirtualFreeEx`,
+ * `VirtualProtectEx`, `VirtualQueryEx`).
+ */
+export class RemoteMemoryAccessor extends AbstractMemoryAccessor {
   public readonly handle: AddressLike;
-
   protected readonly ownsHandle: boolean;
 
   constructor(
@@ -39,10 +39,9 @@ export class RemoteMemoryAccessor
     } else {
       const access =
         options.access ?? 0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0400;
-      const inheritHandle = options.inheritHandle ? 1 : 0;
       const openedHandle = Kernel32Impl.OpenProcess(
         access,
-        inheritHandle,
+        options.inheritHandle ? 1 : 0,
         processId,
       );
       if (!openedHandle) {
@@ -58,7 +57,11 @@ export class RemoteMemoryAccessor
     }
   }
 
-  readSync(address: AddressLike, size: number, offset = 0): Buffer {
+  override async read(
+    address: AddressLike,
+    size: number,
+    offset = 0,
+  ): Promise<Buffer> {
     const source = resolveAddress(address) + offset;
     const buffer = Buffer.alloc(size);
     const bytesRead = Buffer.alloc(8);
@@ -69,20 +72,18 @@ export class RemoteMemoryAccessor
       size,
       bytesRead,
     );
-
     if (!success) {
       return Buffer.alloc(0);
     }
-
     const readSize = Number(bytesRead.readBigUInt64LE(0));
     return readSize >= size ? buffer : buffer.subarray(0, readSize);
   }
 
-  writeSync(
+  override async write(
     address: AddressLike,
     data: Buffer | Uint8Array,
     offset = 0,
-  ): number {
+  ): Promise<number> {
     const destination = resolveAddress(address) + offset;
     const source = data instanceof Buffer ? data : Buffer.from(data);
     const bytesWritten = Buffer.alloc(8);
@@ -99,44 +100,45 @@ export class RemoteMemoryAccessor
     return Number(bytesWritten.readBigUInt64LE(0));
   }
 
-  allocSync(
-    size: number | any,
+  override async alloc(
+    size: number,
     address: AddressLike | null = null,
-    protection: any = 0x04,
-    allocationType: any = 0x3000,
-  ): AddressLike {
-    const allocSize = typeof size === 'number' ? size : Number(size); // simplify sizeof assumption
+    protection: MemoryProtection = MemoryProtection.READWRITE,
+    allocationType: MemoryState = (MemoryState.COMMIT |
+      MemoryState.RESERVE) as MemoryState,
+  ): Promise<AddressLike> {
     const pointer = Kernel32Impl.VirtualAllocEx(
       this.handle,
       address,
-      allocSize,
+      size,
       allocationType,
       protection,
     );
     if (!pointer) {
-      throw new Error(`VirtualAllocEx failed for size ${allocSize}`);
+      throw new Error(`VirtualAllocEx failed for size ${size}`);
     }
     return pointer;
   }
 
-  freeSync(
+  override async free(
     address: AddressLike,
     size = 0,
     freeType: MemoryFreeType = MemoryFreeType.DECOMMIT,
-  ): boolean {
+  ): Promise<boolean> {
+    const actualSize = freeType === MemoryFreeType.RELEASE ? 0 : size;
     return !!Kernel32Impl.VirtualFreeEx(
       this.handle,
       resolveAddress(address),
-      size,
+      actualSize,
       freeType,
     );
   }
 
-  protectSync(
+  override async protect(
     address: AddressLike,
     size: number,
     newProtect: MemoryProtection,
-  ): MemoryProtection {
+  ): Promise<MemoryProtection> {
     const oldProtect = Buffer.alloc(4);
     const success = Kernel32Impl.VirtualProtectEx(
       this.handle,
@@ -149,7 +151,7 @@ export class RemoteMemoryAccessor
     return oldProtect.readUInt32LE(0) as MemoryProtection;
   }
 
-  querySync(address: AddressLike): MemoryBasicInformation {
+  override async query(address: AddressLike): Promise<MemoryBasicInformation> {
     const info = new MemoryBasicInformation();
     const result = Kernel32Impl.VirtualQueryEx(
       this.handle,
@@ -162,76 +164,7 @@ export class RemoteMemoryAccessor
         `VirtualQueryEx failed for address ${resolveAddress(address)}`,
       );
     }
-
     return info;
-  }
-
-  // --- Asynchronous Implementations delegating to the *Sync methods ---
-  override async read(
-    address: AddressLike,
-    size: number,
-    offset = 0,
-  ): Promise<Buffer> {
-    return this.readSync(address, size, offset);
-  }
-
-  override async write(
-    address: AddressLike,
-    data: Buffer | Uint8Array,
-    offset = 0,
-  ): Promise<number> {
-    return this.writeSync(address, data, offset);
-  }
-
-  override async alloc(
-    size: number,
-    address: AddressLike | null = null,
-    protection: MemoryProtection = MemoryProtection.READWRITE,
-    allocationType: MemoryState = (MemoryState.COMMIT |
-      MemoryState.RESERVE) as MemoryState,
-  ): Promise<AddressLike> {
-    return this.allocSync(size, address, protection, allocationType);
-  }
-
-  override async free(
-    address: AddressLike,
-    size = 0,
-    freeType: MemoryFreeType = MemoryFreeType.DECOMMIT,
-  ): Promise<boolean> {
-    return this.freeSync(address, size, freeType);
-  }
-
-  override async protect(
-    address: AddressLike,
-    size: number,
-    newProtect: MemoryProtection,
-  ): Promise<MemoryProtection> {
-    return this.protectSync(address, size, newProtect);
-  }
-
-  override async query(address: AddressLike): Promise<MemoryBasicInformation> {
-    return this.querySync(address);
-  }
-
-  override machineCodeSync(machineCode: CMachineCode): number {
-    if (
-      typeof machineCode.shouldCloneForAccessor === 'function' &&
-      !machineCode.shouldCloneForAccessor(this)
-    ) {
-      return machineCode.address;
-    }
-    const size = machineCode.size;
-    const bytes = Array.isArray(machineCode.bytes)
-      ? new Uint8Array(machineCode.bytes)
-      : machineCode.bytes;
-    const remoteAddr = this.allocSync(
-      size,
-      null,
-      0x40, // EXECUTE_READWRITE
-      0x3000, // COMMIT | RESERVE
-    );
-    this.writeSync(remoteAddr, bytes);
-    return Number(remoteAddr);
   }
 
   override async machineCode(machineCode: CMachineCode): Promise<number> {
@@ -241,32 +174,31 @@ export class RemoteMemoryAccessor
     ) {
       return machineCode.address;
     }
-    const size = machineCode.size;
     const bytes = Array.isArray(machineCode.bytes)
       ? new Uint8Array(machineCode.bytes)
       : machineCode.bytes;
     const remoteAddr = await this.alloc(
-      size,
+      machineCode.size,
       null,
-      0x40, // EXECUTE_READWRITE
-      0x3000, // COMMIT | RESERVE
+      MemoryProtection.EXECUTE_READWRITE,
+      (MemoryState.COMMIT | MemoryState.RESERVE) as MemoryState,
     );
     await this.write(remoteAddr, bytes);
     return Number(remoteAddr);
   }
 
-  override *scanSync(
+  override async *scan(
     address: AddressLike,
     size: number,
     pattern: Pattern | string,
-  ): Generator<NativeMemory> {
+  ): AsyncGenerator<NativeMemory> {
     const pat = typeof pattern === 'string' ? new Pattern(pattern) : pattern;
     const startAddr = BigInt(resolveAddress(address));
     const end = startAddr + BigInt(size);
     let current = startAddr;
 
     while (current < end) {
-      const mbi = this.querySync(current);
+      const mbi = await this.query(current);
       const regionBase = BigInt(resolveAddress(mbi.BaseAddress));
       const regionSize = BigInt(mbi.RegionSize);
       const regionEnd = regionBase + regionSize;
@@ -280,7 +212,7 @@ export class RemoteMemoryAccessor
         const scanEnd = end < regionEnd ? end : regionEnd;
         const scanSize = Number(scanEnd - scanStart);
         if (scanSize >= pat.length) {
-          const localBuf = this.readSync(scanStart, scanSize);
+          const localBuf = await this.read(scanStart, scanSize);
           const needle = pat.bytes;
           let pos = 0;
           while (pos <= localBuf.length - pat.length) {

@@ -55,11 +55,11 @@ describe('xffi > debug helper detailed logging', () => {
     expect(formatted).toBe('0x7FFE1234 (dec: 2147357236)');
   });
 
-  test('should format structs with custom toString and avoid duplicating address info', () => {
+  test('should format structs with custom toString and avoid duplicating address info', async () => {
     const schema = { x: 'i32', y: 'i32' };
-    const address = localMemoryAccessor.allocSync(8);
-    localMemoryAccessor.writeInt32Sync(address, 100);
-    localMemoryAccessor.writeInt32Sync(address + 4, 200);
+    const address = await localMemoryAccessor.alloc(8);
+    await localMemoryAccessor.writeInt32(address, 100);
+    await localMemoryAccessor.writeInt32(address + 4, 200);
 
     const s = new Struct(schema, address);
     const formatted = formatResultDetail(s);
@@ -70,7 +70,7 @@ describe('xffi > debug helper detailed logging', () => {
       // Struct already has "at 0x...", so we shouldn't append " [address: ...]"
       expect(formatted).not.toContain('[address:');
     } finally {
-      localMemoryAccessor.freeSync(address);
+      await localMemoryAccessor.free(address);
     }
   });
 });

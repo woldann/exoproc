@@ -78,20 +78,14 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
   });
 
   describe('Scanner Class (Direct memory scan)', () => {
-    test('should scan local array memory synchronously and asynchronously', async () => {
+    test('should scan local array memory asynchronously', async () => {
       const buffer = Buffer.alloc(100);
       buffer.write('Hello Pattern World!', 0);
 
       const pat = new Pattern('50 61 74 74 65 72 6E'); // "Pattern"
       const memory = new NativeMemory(bunPtr(buffer), buffer.length);
-
-      // 1. scanSync
-      const matchesSync = Array.from(Scanner.scanSync(memory, pat));
-      expect(matchesSync).toHaveLength(1);
       const expectedAddr = BigInt(bunPtr(buffer)) + 6n;
-      expect(BigInt(resolveAddress(matchesSync[0]))).toBe(expectedAddr);
 
-      // 2. scan (async)
       const matchesAsync: bigint[] = [];
       for await (const addr of Scanner.scan(memory, pat)) {
         matchesAsync.push(BigInt(resolveAddress(addr)));
@@ -100,7 +94,7 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       expect(matchesAsync[0]).toBe(expectedAddr);
     });
 
-    test('should support chunked scanning logic for larger boundaries', () => {
+    test('should support chunked scanning logic for larger boundaries', async () => {
       const buffer = Buffer.alloc(20);
       buffer[10] = 0xaa;
       buffer[11] = 0xbb;
@@ -109,11 +103,12 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       const memory = new NativeMemory(bunPtr(buffer), buffer.length);
 
       // Set chunkSize small (e.g. 5 bytes) to force chunked loop
-      const matches = Array.from(Scanner.scanSync(memory, pat, undefined, 5));
+      const matches: bigint[] = [];
+      for await (const addr of Scanner.scan(memory, pat, undefined, 5)) {
+        matches.push(BigInt(resolveAddress(addr)));
+      }
       expect(matches).toHaveLength(1);
-      expect(BigInt(resolveAddress(matches[0]))).toBe(
-        BigInt(bunPtr(buffer)) + 10n,
-      );
+      expect(matches[0]).toBe(BigInt(bunPtr(buffer)) + 10n);
     });
   });
 
@@ -128,7 +123,7 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       const memory = new NativeMemory(bunPtr(buffer), buffer.length);
 
       const baseGenerator = async function* () {
-        for (const addr of Scanner.scanSync(memory, pat)) {
+        for await (const addr of Scanner.scan(memory, pat)) {
           yield {
             address: BigInt(resolveAddress(addr)),
             size: pat.length,
@@ -161,24 +156,14 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
   });
 
   describe('LocalMemoryAccessor Scanning', () => {
-    test('should support scanSync and scan on local memory using localMemoryAccessor', async () => {
+    test('should support scan on local memory using localMemoryAccessor', async () => {
       const size = 100;
-      const addr = localMemoryAccessor.allocSync(size);
+      const addr = await localMemoryAccessor.alloc(size);
       expect(addr).toBeGreaterThan(0);
 
       const patternBytes = Buffer.from([0x12, 0x34, 0x56, 0x78, 0x9a]);
-      localMemoryAccessor.writeSync(resolveAddress(addr) + 20, patternBytes);
+      await localMemoryAccessor.write(resolveAddress(addr) + 20, patternBytes);
 
-      // 1. Test scanSync
-      const resultsSync = Array.from(
-        localMemoryAccessor.scanSync(addr, size, '12 34 56 78 9A'),
-      );
-      expect(resultsSync).toHaveLength(1);
-      expect(BigInt(resolveAddress(resultsSync[0]))).toBe(
-        BigInt(resolveAddress(addr)) + 20n,
-      );
-
-      // 2. Test scan (async)
       const resultsAsync: bigint[] = [];
       for await (const val of localMemoryAccessor.scan(
         addr,
@@ -190,12 +175,12 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       expect(resultsAsync).toHaveLength(1);
       expect(resultsAsync[0]).toBe(BigInt(resolveAddress(addr)) + 20n);
 
-      localMemoryAccessor.freeSync(addr);
+      await localMemoryAccessor.free(addr);
     });
   });
 
   describe('RemoteProcessMemoryAccessor Scanning', () => {
-    test('should support scanSync and scan on remote memory using RemoteProcessMemoryAccessor (JS-based)', async () => {
+    test('should support scan on remote memory using RemoteProcessMemoryAccessor (JS-based)', async () => {
       if (process.platform !== 'win32') return;
 
       const tp = getGlobalDummyProcess();
@@ -206,22 +191,12 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       });
 
       const size = 100;
-      const addr = remote.allocSync(size);
+      const addr = await remote.alloc(size);
       expect(addr).toBeGreaterThan(0);
 
       const patternBytes = Buffer.from([0x12, 0x34, 0x56, 0x78, 0x9a]);
-      remote.writeSync(resolveAddress(addr) + 20, patternBytes);
+      await remote.write(resolveAddress(addr) + 20, patternBytes);
 
-      // 1. Test scanSync
-      const resultsSync = Array.from(
-        remote.scanSync(addr, size, '12 34 56 78 9A'),
-      );
-      expect(resultsSync).toHaveLength(1);
-      expect(BigInt(resolveAddress(resultsSync[0]))).toBe(
-        BigInt(resolveAddress(addr)) + 20n,
-      );
-
-      // 2. Test scan (async)
       const resultsAsync: bigint[] = [];
       for await (const val of remote.scan(addr, size, '12 34 56 78 9A')) {
         resultsAsync.push(BigInt(resolveAddress(val)));
@@ -229,7 +204,7 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
       expect(resultsAsync).toHaveLength(1);
       expect(resultsAsync[0]).toBe(BigInt(resolveAddress(addr)) + 20n);
 
-      remote.freeSync(addr);
+      await remote.free(addr);
       remote.close();
     });
 

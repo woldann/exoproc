@@ -7,9 +7,8 @@ import {
   findWorkspaceDepsConfigs,
   inspectDepChecksum,
   inspectAllDeps,
-  downloadFileSync,
+  downloadFile,
   extractEntryFromZip,
-  extractEntryFromZipSync,
   extractAllFromZip,
   STANDARD_EXOPROC_DEPS,
   type PackageDep,
@@ -17,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
 function buildTestZip(
@@ -131,7 +130,6 @@ describe('exoproc-utils downloader', () => {
   it('extracts stored and deflated zip entries and blocks zip-slip paths', async () => {
     const id = randomBytes(4).toString('hex');
     const zipPath = join(tmpdir(), `exoproc-test-${id}.zip`);
-    const outFile = join(tmpdir(), `exoproc-entry-${id}.bin`);
     const outAsync = join(tmpdir(), `exoproc-async-${id}.txt`);
     const outDir = join(tmpdir(), `exoproc-all-${id}`);
     const slipZip = join(tmpdir(), `exoproc-slip-${id}.zip`);
@@ -151,9 +149,6 @@ describe('exoproc-utils downloader', () => {
           },
         ]),
       );
-
-      extractEntryFromZipSync(zipPath, outFile, 'stored.bin');
-      assert.deepEqual(readFileSync(outFile), storedData);
 
       await extractEntryFromZip(zipPath, outAsync, 'dir/nested/deflated.txt');
       assert.deepEqual(readFileSync(outAsync), deflatedData);
@@ -176,25 +171,28 @@ describe('exoproc-utils downloader', () => {
       assert.equal(existsSync(join(tmpdir(), 'escape.txt')), false);
     } finally {
       rmSync(zipPath, { force: true });
-      rmSync(outFile, { force: true });
       rmSync(outAsync, { force: true });
       rmSync(slipZip, { force: true });
       rmSync(outDir, { recursive: true, force: true });
     }
   });
 
-  it('downloads files synchronously via native runtime process', () => {
+  it('downloads files asynchronously via fetch', async () => {
     const testDest = join(
       tmpdir(),
-      `test-sync-dl-${randomBytes(4).toString('hex')}.json`,
+      `test-async-dl-${randomBytes(4).toString('hex')}.json`,
     );
+    const payload = JSON.stringify({ name: 'exoproc', ok: true });
+    const mockFetch = (async () =>
+      new Response(payload, { status: 200 })) as unknown as typeof fetch;
     try {
-      downloadFileSync(
-        'https://raw.githubusercontent.com/woldann/exoproc/main/package.json',
+      await downloadFile(
+        'https://example.invalid/package.json',
         testDest,
+        mockFetch,
       );
       assert.ok(existsSync(testDest));
-      assert.ok(statSync(testDest).size > 10);
+      assert.equal(readFileSync(testDest, 'utf8'), payload);
     } finally {
       rmSync(testDest, { force: true });
     }

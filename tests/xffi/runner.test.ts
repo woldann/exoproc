@@ -11,9 +11,7 @@ import {
   GetModuleHandle,
   MessageBox,
   type IMemoryAccessor,
-  type ISyncMemoryAccessor,
   type ICallableMemoryAccessor,
-  type ISyncCallableMemoryAccessor,
 } from '../../packages/xffi/src/index.js';
 
 describe('xffi runner and ambient Win32 symbols', () => {
@@ -22,35 +20,21 @@ describe('xffi runner and ambient Win32 symbols', () => {
     const calls: { target: any; args: any[] }[] = [];
     const acc = {
       read: async () => Buffer.alloc(0),
-      readSync: () => Buffer.alloc(0),
       write: async () => 0,
-      writeSync: () => 0,
       alloc: async () => 0x1000n,
-      allocSync: () => 0x1000n,
       allocNear: async () => 0x1000n,
-      allocNearSync: () => 0x1000n,
       free: async () => true,
-      freeSync: () => true,
       protect: async () => 0x40,
-      protectSync: () => 0x40,
       query: async () => ({}) as any,
-      querySync: () => ({}) as any,
       scan: async function* () {},
-      scanSync: function* () {},
       call: async (fn: any, ...args: any[]) => {
         calls.push({ target: fn, args });
         return 0x1234n;
       },
-      callSync: (fn: any, ...args: any[]) => {
-        calls.push({ target: fn, args });
-        return 0x5678;
-      },
       machineCode: async () => 0x2000,
-      machineCodeSync: () => 0x2000,
     };
     return {
-      acc: acc as unknown as ICallableMemoryAccessor &
-        ISyncCallableMemoryAccessor,
+      acc: acc as unknown as ICallableMemoryAccessor,
       calls,
     };
   };

@@ -54,74 +54,6 @@ export interface HostAccessorSession {
 }
 
 /**
- * Executes a function under an exclusive file lock (`${filePath}.lock`).
- * Handles stale locks (>10s) and retries until timeout.
- */
-export function withFileLockSync<T>(
-  filePath: string,
-  fn: () => T,
-  timeoutMs = 5000,
-): T {
-  const absTarget = resolve(filePath);
-  const dir = dirname(absTarget);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-
-  const lockPath = `${absTarget}.lock`;
-  const startTime = Date.now();
-  let fd: number | null = null;
-
-  while (fd === null) {
-    try {
-      fd = openSync(lockPath, 'wx');
-    } catch (err: any) {
-      if (err.code === 'EEXIST') {
-        try {
-          const stats = statSync(lockPath);
-          if (Date.now() - stats.mtimeMs > 10000) {
-            try {
-              unlinkSync(lockPath);
-            } catch {}
-            continue;
-          }
-        } catch {
-          continue;
-        }
-
-        if (Date.now() - startTime > timeoutMs) {
-          throw new Error(
-            `Timeout waiting for file lock on "${lockPath}" after ${timeoutMs}ms`,
-          );
-        }
-
-        const waitUntil = Date.now() + 25;
-        while (Date.now() < waitUntil) {
-          /* spin */
-        }
-      } else {
-        throw err;
-      }
-    }
-  }
-
-  try {
-    return fn();
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {}
-    }
-    try {
-      if (existsSync(lockPath)) {
-        unlinkSync(lockPath);
-      }
-    } catch {}
-  }
-}
-
-/**
  * Executes an async function under an exclusive file lock (`${filePath}.lock`).
  * Handles stale locks (>10s) and retries until timeout.
  */
@@ -388,42 +320,6 @@ export class HostAccessor extends InittableMiddlewareAccessor {
   }
 
   /**
-   * Hibernates the accessor stack, seals this instance so it cannot be further operated on,
-   * and saves the session to a JSON file synchronously under an exclusive file lock.
-   *
-   * @param filePath Target JSON file path (defaults to previously loaded _sessionFilePath if omitted).
-   * @returns Absolute path of the written session file.
-   */
-  saveToFileSync(filePath?: string): string {
-    this.checkSealed();
-
-    const targetPath = filePath ?? (this as any)._sessionFilePath;
-    if (!targetPath) {
-      throw new Error(
-        'No target filePath specified for saveToFileSync() and no _sessionFilePath found',
-      );
-    }
-
-    const absPath = resolve(targetPath);
-    const session = this.toJSON({ hibernate: true });
-
-    withFileLockSync(absPath, () => {
-      const dir = dirname(absPath);
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
-      }
-      writeFileSync(absPath, JSON.stringify(session, null, 2), 'utf8');
-    });
-
-    (this as any)._sessionFilePath = absPath;
-
-    // Seal this instance after saving
-    this.seal();
-
-    return absPath;
-  }
-
-  /**
    * Saves the accessor session configuration to a file asynchronously under an exclusive file lock.
    *
    * @param filePath Target JSON file path (defaults to previously loaded _sessionFilePath if omitted).
@@ -463,20 +359,15 @@ export class HostAccessor extends InittableMiddlewareAccessor {
     return this.saveToFile(filePath);
   }
 
-  /** Alias for saveToFileSync */
-  saveSync(filePath?: string): string {
-    return this.saveToFileSync(filePath);
-  }
-
   /**
    * Reads and parses a HostAccessorSession from a JSON file under file lock without consuming it.
    *
    * @param filePath Target JSON file path.
    * @returns Parsed HostAccessorSession object.
    */
-  static loadSession(filePath: string): HostAccessorSession {
+  static async loadSession(filePath: string): Promise<HostAccessorSession> {
     const absPath = resolve(filePath);
-    return withFileLockSync(absPath, () => {
+    return withFileLock(absPath, () => {
       if (!existsSync(absPath)) {
         throw new Error(`HostAccessor session file not found: ${absPath}`);
       }

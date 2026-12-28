@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { IMemoryAccessor, ISyncMemoryAccessor } from './iaccessor.js';
+import type { IMemoryAccessor } from './iaccessor.js';
 import type { IStructArena } from './struct/arena.js';
 import type { RunnerScope, RunOnOptions } from './win/symbols.js';
 
 type ScopeFactory = (
-  accessor: IMemoryAccessor | ISyncMemoryAccessor,
+  accessor: IMemoryAccessor,
   options?: RunOnOptions,
 ) => RunnerScope;
 
@@ -15,7 +15,7 @@ export function registerScopeFactory(factory: ScopeFactory): void {
 }
 
 export function resolveScope(
-  accessor: IMemoryAccessor | ISyncMemoryAccessor,
+  accessor: IMemoryAccessor,
   options?: RunOnOptions,
 ): RunnerScope {
   if (!scopeFactory) {
