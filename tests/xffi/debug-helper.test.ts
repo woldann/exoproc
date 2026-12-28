@@ -1,7 +1,7 @@
 import { expect, test, describe } from 'bun:test';
 import {
   NativePointer,
-  SyncStruct,
+  Struct,
   localMemoryAccessor,
 } from '../../packages/xffi/src/index';
 import { formatResultDetail } from '../../packages/xffi/src/debug-helper';
@@ -61,11 +61,11 @@ describe('xffi > debug helper detailed logging', () => {
     localMemoryAccessor.writeInt32Sync(address, 100);
     localMemoryAccessor.writeInt32Sync(address + 4, 200);
 
-    const s = new SyncStruct(schema, address, localMemoryAccessor);
+    const s = new Struct(schema, address);
     const formatted = formatResultDetail(s);
 
     try {
-      expect(formatted).toContain('SyncStruct');
+      expect(formatted).toContain('Struct');
       expect(formatted).toContain('x: 100, y: 200');
       // Struct already has "at 0x...", so we shouldn't append " [address: ...]"
       expect(formatted).not.toContain('[address:');

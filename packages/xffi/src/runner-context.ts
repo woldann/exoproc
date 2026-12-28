@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IMemoryAccessor, ISyncMemoryAccessor } from './iaccessor.js';
+import type { IStructArena } from './struct/arena.js';
 import type { RunnerScope, RunOnOptions } from './win/symbols.js';
 
 type ScopeFactory = (
@@ -27,6 +28,7 @@ export function resolveScope(
 
 export interface AccessorContext {
   readonly accessor: IMemoryAccessor;
+  readonly arena?: IStructArena;
   readonly isSync?: boolean;
   readonly inCall?: boolean;
   readonly preferUnicode?: boolean;
@@ -58,6 +60,17 @@ export function getActiveContext(): AccessorContext | undefined {
 }
 
 /**
+ * Returns the active {@link IStructArena} bound by the current `run()` / `execute()`
+ * scope (e.g. `NShmArena` when `sharedMemory: true`), or `undefined` if none is bound.
+ */
+export function getActiveArena(): IStructArena | undefined {
+  return (
+    (accessorStorage?.getStore() ?? currentSyncContext)?.arena ??
+    getActiveAccessor()?.getStructArena?.()
+  );
+}
+
+/**
  * Runs an asynchronous callback or code snippet within the ambient context of the specified accessor.
  * Any Win32 CFunction invoked inside this scope without an explicit leading accessor
  * will automatically route its execution through `accessor.call(...)`.
@@ -77,8 +90,10 @@ export async function runOn<T>(
 
   const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
   const isSync = Boolean(options.sync);
+  const arena = await accessor.ensureStructArena?.();
   const ctx: AccessorContext = {
     accessor,
+    arena,
     isSync,
     inCall: false,
     preferUnicode,

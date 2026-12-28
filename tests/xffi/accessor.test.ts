@@ -9,7 +9,6 @@ import {
   AbstractCallableMemoryAccessor,
   RemoteProcessMemoryAccessor,
   resolveAddress,
-  SyncStruct,
   Struct,
   struct,
   SyncNativePointer,
@@ -18,7 +17,7 @@ import {
   cmachinecode,
   CType,
   type AddressLike,
-  type ISyncMemoryAccessor,
+  type IStructArena,
 } from '../../packages/xffi/src/index';
 import { getGlobalDummyProcess } from 'exoproc-dummy';
 describe('xffi > MemoryAccessor and Custom Accessors', () => {
@@ -43,20 +42,20 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       closeHandle: false,
     });
 
-    // Test Cross-Process Struct
+    // Test Struct over remote-read Buffer
     const PointStruct = struct({ x: 'i32', y: 'i32' });
-    const remoteStruct = PointStruct.allocSync(remote, { x: 100, y: 200 });
+    const remoteAddr = remote.allocSync(PointStruct.size);
+    const point = new PointStruct({ x: 100, y: 200 });
+    remote.writeSync(remoteAddr, point.toBuffer());
 
-    // Read back the memory from the remote process space
-    expect(remoteStruct.x).toBe(100);
-    expect(remoteStruct.y).toBe(200);
-
-    // Verify cross-process write
-    remoteStruct.x = 500;
-    expect(remoteStruct.x).toBe(500);
+    const readBack = new PointStruct(
+      remote.readSync(remoteAddr, PointStruct.size),
+    );
+    expect(readBack.x).toBe(100);
+    expect(readBack.y).toBe(200);
 
     // Cleanup
-    remote.freeSync(remoteStruct.address);
+    remote.freeSync(remoteAddr);
     remote.close();
   });
 
@@ -104,82 +103,45 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     remote.close();
   });
 
-  test('should seamlessly route struct operations through a custom/mock remote memory accessor', () => {
-    // We'll create a completely virtual mock remote process memory space
-    const virtualMemorySpace = new Map<number, number>();
+  test('should allocate structs from a custom IStructArena and revoke on dispose', () => {
+    const backing = Buffer.alloc(128);
+    const freed: number[] = [];
+    let revoked = false;
+    const BASE_REMOTE_ADDR = 0x90000000;
 
-    class VirtualMemoryAccessor extends AbstractSyncMemoryAccessor {
-      readSync(address: AddressLike, size: number): Buffer {
-        const addr = Number(resolveAddress(address));
-        const buf = Buffer.alloc(size);
-        for (let i = 0; i < size; i++) {
-          buf.writeUInt8(virtualMemorySpace.get(addr + i) || 0, i);
-        }
-        return buf;
-      }
+    const mockArena: IStructArena = {
+      alloc(size: number) {
+        const slice = backing.subarray(0, size);
+        slice.fill(0);
+        return {
+          address: BASE_REMOTE_ADDR,
+          view: new DataView(slice.buffer, slice.byteOffset, slice.byteLength),
+          buffer: slice,
+          arena: mockArena,
+          isRevoked: () => revoked,
+        };
+      },
+      free(address: AddressLike) {
+        revoked = true;
+        freed.push(Number(resolveAddress(address)));
+      },
+    };
 
-      writeSync(address: AddressLike, data: Buffer | Uint8Array): number {
-        const addr = Number(resolveAddress(address));
-        for (let i = 0; i < data.byteLength; i++) {
-          virtualMemorySpace.set(addr + i, data[i]!);
-        }
-        return data.byteLength;
-      }
+    const POINT_SCHEMA = { x: 'i32', y: 'i32' } as const;
+    const s = new Struct(POINT_SCHEMA, mockArena);
+    expect(s._arena).toBe(mockArena);
+    expect(s.toNumber()).toBe(BASE_REMOTE_ADDR);
 
-      allocSync(_size: number): AddressLike {
-        return 0x90000000; // virtual address space
-      }
+    s.x = 8899;
+    s.y = 1122;
+    expect(backing.readInt32LE(0)).toBe(8899);
+    expect(backing.readInt32LE(4)).toBe(1122);
+    expect(s.x).toBe(8899);
+    expect(s.y).toBe(1122);
 
-      freeSync(_address: AddressLike): boolean {
-        return true;
-      }
-
-      protectSync(
-        _address: AddressLike,
-        _size: number,
-        _newProtect: number,
-      ): number {
-        return 4;
-      }
-
-      querySync(_address: AddressLike): never {
-        throw new Error(`query failed for ${String(_address)}`);
-      }
-
-      machineCodeSync(): never {
-        throw new Error('machineCodeSync not implemented in this mock');
-      }
-
-      // eslint-disable-next-line require-yield
-      *scanSync(): Generator<never> {
-        throw new Error('scanSync not implemented in this mock');
-      }
-    }
-
-    const mockAccessor = new VirtualMemoryAccessor(-1);
-
-    const POINT_SCHEMA = {
-      x: 'i32',
-      y: 'i32',
-    } as const;
-
-    // Instantiate a struct on a mock virtual remote address, passing our mock accessor!
-    const remoteStruct = new SyncStruct(POINT_SCHEMA, 0x90000100, mockAccessor);
-
-    // Test writing via Struct properties
-    remoteStruct.x = 8899;
-    remoteStruct.y = 1122;
-
-    // Verify that values were written to our mock virtual memory storage instead of the local native heap!
-    // 'x' is at offset 0 (0x90000100), 'y' is at offset 4 (0x90000104)
-    const xBuffer = Buffer.alloc(4);
-    xBuffer.writeInt32LE(8899, 0);
-    expect(virtualMemorySpace.get(0x90000100)).toBe(xBuffer[0]);
-    expect(virtualMemorySpace.get(0x90000101)).toBe(xBuffer[1]);
-
-    // Test reading via Struct properties
-    expect(remoteStruct.x).toBe(8899);
-    expect(remoteStruct.y).toBe(1122);
+    s.dispose();
+    expect(freed).toEqual([BASE_REMOTE_ADDR]);
+    expect(() => s.x).toThrow('freed or revoked');
   });
 
   test('should resolve addresses for TypedArrays and CStrings using AddressLike', () => {
@@ -194,8 +156,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     expect(np.toNumber()).toBe(arrayAddr);
   });
 
-  test('should seamlessly support purely asynchronous memory accessors for Struct field access via Struct', async () => {
-    // Set up a mock asynchronous memory space
+  test('should wrap a buffer read from an async memory accessor with synchronous Struct access', async () => {
     const virtualAsyncMemory = new Map<number, number>();
 
     class MockAsyncMemoryAccessor extends AbstractMemoryAccessor {
@@ -225,7 +186,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       }
 
       async alloc(_size: number): Promise<AddressLike> {
-        return 0xa0000000;
+        return 0xa0001000;
       }
 
       async free(_address: AddressLike): Promise<boolean> {
@@ -255,62 +216,25 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     }
 
     const asyncAccessor = new MockAsyncMemoryAccessor(-1);
-
-    const PLAYER_SCHEMA = {
+    const Player = struct({
       id: 'i32',
       health: 'i32',
       mana: 'i32',
-    } as const;
+    } as const);
 
-    // Verify that using synchronous Struct with an async-only accessor throws an error immediately
-    // (deliberately passing the wrong accessor kind to test the runtime guard -- cast past the
-    // compile-time check that would otherwise (correctly) reject this).
-    expect(
-      () =>
-        new SyncStruct(
-          PLAYER_SCHEMA,
-          0xa0001000,
-          asyncAccessor as unknown as ISyncMemoryAccessor,
-        ),
-    ).toThrow(
-      'Synchronous operations are not supported on this async-only MemoryAccessor. Use Struct instead.',
-    );
+    const addr = await asyncAccessor.alloc(Player.size);
+    const initial = new Player({ id: 1337, health: 100, mana: 200 });
+    await asyncAccessor.write(addr, initial.toBuffer());
 
-    // Instantiate the Struct at a virtual remote address
-    const player = new Struct(PLAYER_SCHEMA, 0xa0001000, asyncAccessor);
-
-    // Verify that the accessor does not support sync operations
-    expect('readSync' in player._accessor).toBe(false);
-
-    // Verify async writing via player.set('health', 100) or set('mana', 200)
-    await player.set('health', 100);
-    await player.set('mana', 200);
-    await player.set('id', 1337);
-
-    // Direct property getters return a Promise on Struct!
-    const healthPromise = player.health;
-    expect(healthPromise).toBeInstanceOf(Promise);
-    expect(await healthPromise).toBe(100);
-
-    // Property getters can be directly awaited
-    const manaVal = await player.mana;
-    expect(manaVal).toBe(200);
-
-    // Explicit .get() also returns a Promise and works beautifully
-    const idVal = await player.get('id');
-    expect(idVal).toBe(1337);
-
-    // Verify that player.toStringAsync() asynchronously resolves all fields!
-    const strRepresentation = await player.toStringAsync();
-    expect(strRepresentation).toContain(
+    const player = new Player(await asyncAccessor.read(addr, Player.size));
+    expect(player.id).toBe(1337);
+    expect(player.health).toBe(100);
+    expect(player.mana).toBe(200);
+    expect(player.toJSON()).toEqual({ id: 1337, health: 100, mana: 200 });
+    expect(player.toString()).toContain(
       'Struct { id: 1337, health: 100, mana: 200 } at 0x',
     );
-    expect(strRepresentation).toContain('(12 bytes)');
-
-    // Calling sync toString() returns a placeholder indicating async fields
-    expect(player.toString()).toContain(
-      '<async fields: use await struct.toStringAsync() or await getters>',
-    );
+    expect(player.toString()).toContain('(12 bytes)');
   });
 
   test('should seamlessly support NativePointer async string reading', async () => {
@@ -570,25 +494,22 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     const readRes = await accessor.read(0xb0001000, 3);
     expect(readRes).toEqual(Buffer.from([10, 20, 30]));
 
-    // Verify it works seamlessly with an async Struct
-    const myStruct = new Struct(
-      {
-        first: 'u8',
-        second: 'u8',
-      },
-      0xb0001000,
-      accessor,
-    );
+    // Verify it works cleanly with a Struct wrapping the read Buffer
+    const MyPair = struct({
+      first: 'u8',
+      second: 'u8',
+    });
+    const myStruct = new MyPair(readRes);
+    expect(myStruct.first).toBe(10);
+    expect(myStruct.second).toBe(20);
 
-    // Write via Struct set
-    await myStruct.set('first', 99);
-    await myStruct.set('second', 101);
+    myStruct.first = 99;
+    myStruct.second = 101;
+    await accessor.write(0xb0001000, myStruct.toBuffer());
 
-    // Read via Struct properties
-    const firstVal = await myStruct.first;
-    const secondVal = await myStruct.second;
-    expect(firstVal).toBe(99);
-    expect(secondVal).toBe(101);
+    const updated = new MyPair(await accessor.read(0xb0001000, MyPair.size));
+    expect(updated.first).toBe(99);
+    expect(updated.second).toBe(101);
   });
 
   test('should support scanSync and scan on local memory using localMemoryAccessor', async () => {

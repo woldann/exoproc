@@ -298,52 +298,55 @@ describe('createAccessorOptions', () => {
   }, 30000);
 });
 
-describe('createAccessor + SyncStruct (level 2 / sharedMemory: true)', () => {
-  test('struct field reads/writes are synchronous (no await) and land cross-process', async () => {
+describe('createAccessor + StructArena (level 2 / sharedMemory: true)', () => {
+  test('new Struct() inside memory.run() uses NShmArena with zero remote syscalls and target-valid addresses', async () => {
     const proc = getGlobalDummyProcess();
-
-    // createAccessor() itself is still async (it awaits init()/the thread
-    // race up front) -- idType defaults to 'processAllThreadIds', which
-    // races every thread of proc.pid and lands the hijack on whichever one
-    // wins, no manual thread picked here. Everything after this point --
-    // allocating the struct and reading/writing its fields -- is plain
-    // synchronous code, no await anywhere below. sharedMemory: true (level
-    // 2's preset) means Player.allocSync() below is backed by NShm: the
-    // struct's backing memory is mapped into this process too, so every
-    // field access after the initial allocation skips the remote round trip
-    // entirely.
+    const raw = new RemoteMemoryAccessor(proc.pid);
     const memory = await createAccessor(proc.pid, createAccessorOptions(2));
     expect(memory).toBeInstanceOf(IndirectNThreadHostAccessor);
 
     const Player = struct({ health: 'i32', mana: 'i32' });
-    const shmAddr = await memory.alloc(Player.computed.totalSize);
-    const shm = memory.backend as {
-      getLocalView?(addr: unknown): number | null;
-    };
-    const localView = shm.getLocalView?.(shmAddr);
-    expect(localView).toBeTruthy();
-    const player = new Player(localView!, localMemoryAccessor);
 
     try {
-      player.health = 100;
-      player.mana = 50;
-      expect(player.health).toBe(100);
-      expect(player.mana).toBe(50);
+      let playerAddr = 0;
+      const player = await memory.run(() => {
+        const p = new Player();
+        expect(memory.getStructArena?.()?.ownsAddress?.(p.address)).toBe(true);
 
-      player.health -= 35;
-      expect(player.health).toBe(65);
+        p.health = 100;
+        p.mana = 50;
+        expect(p.health).toBe(100);
+        expect(p.mana).toBe(50);
 
-      const raw = new RemoteMemoryAccessor(proc.pid);
-      try {
-        expect(raw.readSync(shmAddr, 4).readInt32LE(0)).toBe(65);
-        expect(raw.readSync(shmAddr, 4, 4).readInt32LE(0)).toBe(50);
-      } finally {
-        raw.close();
-      }
+        p.health -= 35;
+        expect(p.health).toBe(65);
+        expect(p.toJSON()).toEqual({ health: 65, mana: 50 });
+
+        playerAddr = p.address;
+        return p;
+      });
+
+      // Verify cross-process from outside memory.run(): player.address is the
+      // target process's REAL virtual address!
+      expect(raw.readSync(playerAddr, 4).readInt32LE(0)).toBe(65);
+      expect(raw.readSync(playerAddr, 4, 4).readInt32LE(0)).toBe(50);
+
+      // Disposing returns the slot to NShmArena and revokes the view.
+      player.dispose();
+      expect(() => player.health).toThrow('freed or revoked');
+
+      // Next allocation inside memory.run() immediately reuses the freed slot.
+      await memory.run(() => {
+        const reused = new Player();
+        expect(reused.toNumber()).toBe(playerAddr);
+        expect(reused.health).toBe(0);
+        expect(reused.mana).toBe(0);
+        reused.dispose();
+      });
     } finally {
-      await memory.call(Kernel32Impl.UnmapViewOfFile, shmAddr);
-      await memory.free(shmAddr);
+      raw.close();
       await memory.deinit();
+      memory.close();
     }
   }, 30000);
 });

@@ -5,13 +5,12 @@ import {
   cimport,
   sizeof,
   compileStruct,
-  SyncStruct,
   Struct,
   struct,
+  localStructArena,
   SyncNativeMemory,
   SyncNativePointer,
   MemoryBasicInformation,
-  LocalMemoryAccessor,
 } from '../../packages/xffi/src/index.js';
 
 describe('xffi > Struct and Memory Management', () => {
@@ -85,7 +84,7 @@ describe('xffi > Struct and Memory Management', () => {
     expect(computed.fields.flags.offset).toBe(284);
 
     // Create instance (implicitly allocated)
-    const process = new SyncStruct(ARRAY_STRUCT_SCHEMA);
+    const process = new Struct(ARRAY_STRUCT_SCHEMA);
 
     // Test String array (gets/sets as JS string, null-terminated)
     process.szExeFile = 'notepad.exe';
@@ -108,7 +107,7 @@ describe('xffi > Struct and Memory Management', () => {
     expect(process._view.getInt32(264 + 16, true)).toBe(500);
 
     // wholesale assignment is also supported
-    process.myNumbers = [11, 22, 33, 44, 55];
+    process.assign({ myNumbers: [11, 22, 33, 44, 55] });
     expect(process.myNumbers[0]).toBe(11);
     expect(process.myNumbers[4]).toBe(55);
   });
@@ -131,7 +130,7 @@ describe('xffi > Struct and Memory Management', () => {
     expect(ptr).not.toBe(0);
 
     // Create a struct view over the allocated memory
-    const point = new SyncStruct(POINT_SCHEMA, ptr as number);
+    const point = new Struct(POINT_SCHEMA, ptr as number);
 
     // Test setting values (writes to native memory)
     point.x = 1337;
@@ -156,7 +155,7 @@ describe('xffi > Struct and Memory Management', () => {
     } as const;
 
     // No pointer provided, it will allocate JS Buffer implicitly
-    const point = new SyncStruct(POINT_SCHEMA);
+    const point = new Struct(POINT_SCHEMA);
 
     expect(point._view.byteLength).toBe(8);
     expect(point._view.buffer).toBeDefined();
@@ -179,7 +178,7 @@ describe('xffi > Struct and Memory Management', () => {
       y: 'i32',
     } as const;
 
-    const point = new SyncStruct(POINT_SCHEMA);
+    const point = new Struct(POINT_SCHEMA);
 
     // 1. Check inheritance
     expect(point).toBeInstanceOf(SyncNativeMemory);
@@ -313,44 +312,36 @@ describe('xffi > Struct and Memory Management', () => {
     lib.close();
   });
 
-  test('should support static alloc factory methods for Struct (async) and SyncStruct (sync)', async () => {
+  test('should support static alloc factory method and unified synchronous Struct', () => {
     const SCHEMA = {
       val1: 'i32',
       val2: 'i32',
     } as const;
 
-    // 1. SyncStruct.alloc
-    const syncPoint = SyncStruct.alloc(SCHEMA);
-    expect(syncPoint).toBeInstanceOf(SyncNativeMemory);
-    expect(syncPoint.size).toBe(8);
-    syncPoint.val1 = 12345;
-    syncPoint.val2 = 67890;
-    expect(syncPoint.val1).toBe(12345);
-    expect(syncPoint.val2).toBe(67890);
+    const point = Struct.alloc(SCHEMA);
+    expect(point).toBeInstanceOf(SyncNativeMemory);
+    expect(point.size).toBe(8);
+    point.val1 = 12345;
+    point.val2 = 67890;
+    expect(point.val1).toBe(12345);
+    expect(point.val2).toBe(67890);
 
-    // 2. Struct.alloc
-    const asyncPoint = await Struct.alloc(SCHEMA);
-    expect(asyncPoint.size).toBe(8);
-    await asyncPoint.set('val1', 99999);
-    await asyncPoint.set('val2', 88888);
-    expect(await asyncPoint.val1).toBe(99999);
-    expect(await asyncPoint.val2).toBe(88888);
+    const pointWithValues = Struct.alloc(SCHEMA, { val1: 99999, val2: 88888 });
+    expect(pointWithValues.val1).toBe(99999);
+    expect(pointWithValues.val2).toBe(88888);
+    expect(pointWithValues.toJSON()).toEqual({ val1: 99999, val2: 88888 });
   });
 
-  test('should support consolidated MemoryBasicInformation (SyncStruct) alloc factories', async () => {
-    // MemoryBasicInformation is defined using struct
-    const asyncMbi = await MemoryBasicInformation.alloc();
-    expect(asyncMbi.size).toBe(48);
-    await asyncMbi.set('RegionSize', 16384n);
-    expect(await asyncMbi.RegionSize).toBe(16384n);
-
-    const syncMbi2 = MemoryBasicInformation.allocSync();
-    expect(syncMbi2.size).toBe(48);
-    syncMbi2.RegionSize = 32768n;
-    expect(syncMbi2.RegionSize).toBe(32768n);
+  test('should support consolidated MemoryBasicInformation alloc, size, and offsetOf', () => {
+    const mbi = MemoryBasicInformation.alloc();
+    expect(mbi.size).toBe(48);
+    expect(MemoryBasicInformation.size).toBe(48);
+    expect(MemoryBasicInformation.offsetOf('RegionSize')).toBe(24);
+    mbi.RegionSize = 32768n;
+    expect(mbi.RegionSize).toBe(32768n);
   });
 
-  test('should support unified nested struct classes and mode inheritance', async () => {
+  test('should support unified nested struct classes and explicit arena allocation', () => {
     const DeepInner = struct({
       a: 'i32',
       b: 'i32',
@@ -365,88 +356,56 @@ describe('xffi > Struct and Memory Management', () => {
       inner: Inner,
     });
 
-    // 1. Sync Allocation and Nested Read/Write
-    const outerSync = Outer.allocSync();
-    expect(outerSync.size).toBe(20); // aligned to 4
-    outerSync.flag = 12;
-    outerSync.inner = { x: 100, y: 200, deep: { a: 11, b: 22 } };
+    const outer = Outer.alloc();
+    expect(outer.size).toBe(20);
+    outer.assign({
+      flag: 12,
+      inner: { x: 100, y: 200, deep: { a: 11, b: 22 } },
+    });
 
-    expect(outerSync.flag).toBe(12);
-    expect(outerSync.inner.x).toBe(100);
-    expect(outerSync.inner.y).toBe(200);
-    expect(outerSync.inner.deep.a).toBe(11);
-    expect(outerSync.inner.deep.b).toBe(22);
+    expect(outer.flag).toBe(12);
+    expect(outer.inner.x).toBe(100);
+    expect(outer.inner.y).toBe(200);
+    expect(outer.inner.deep.a).toBe(11);
+    expect(outer.inner.deep.b).toBe(22);
 
-    // Write to nested field directly
-    outerSync.inner.x = 300;
-    outerSync.inner.deep.a = 33;
-    expect(outerSync.inner.x).toBe(300);
-    expect(outerSync.inner.deep.a).toBe(33);
+    outer.inner.x = 300;
+    outer.inner.deep.a = 33;
+    expect(outer.inner.x).toBe(300);
+    expect(outer.inner.deep.a).toBe(33);
 
-    // Direct bun:ffi memory address validation using toArrayBuffer
-    const nativeBuf = toArrayBuffer(outerSync.address, 0, outerSync.size);
+    const nativeBuf = toArrayBuffer(outer.address, 0, outer.size);
     const ffiView = new DataView(nativeBuf);
 
-    // Assert physical memory matches perfectly with logical/struct fields
-    expect(ffiView.getInt8(0)).toBe(12); // flag: i8 at offset 0
-    expect(ffiView.getInt32(4, true)).toBe(300); // inner.x: i32 at offset 4
-    expect(ffiView.getInt32(8, true)).toBe(200); // inner.y: i32 at offset 8
-    expect(ffiView.getInt32(12, true)).toBe(33); // inner.deep.a: i32 at offset 12
-    expect(ffiView.getInt32(16, true)).toBe(22); // inner.deep.b: i32 at offset 16
+    expect(ffiView.getInt8(0)).toBe(12);
+    expect(ffiView.getInt32(4, true)).toBe(300);
+    expect(ffiView.getInt32(8, true)).toBe(200);
+    expect(ffiView.getInt32(12, true)).toBe(33);
+    expect(ffiView.getInt32(16, true)).toBe(22);
 
-    // Assert that the bun:ffi direct memory buffer is 100% identical to the struct's internal _view DataView buffer
-    for (let i = 0; i < outerSync.size; i++) {
-      expect(ffiView.getUint8(i)).toBe(outerSync._view.getUint8(i));
+    for (let i = 0; i < outer.size; i++) {
+      expect(ffiView.getUint8(i)).toBe(outer._view.getUint8(i));
     }
 
-    // 2. Async Allocation and Nested Read/Write
-    const outerAsync = await Outer.alloc();
-    expect(outerAsync.size).toBe(20);
-    await outerAsync.set('flag', 24);
-    await outerAsync.set('inner', { x: 400, y: 500, deep: { a: 44, b: 55 } });
-
-    expect(await outerAsync.flag).toBe(24);
-
-    const innerAsync = await outerAsync.inner;
-    expect(await innerAsync.x).toBe(400);
-    expect(await innerAsync.y).toBe(500);
-
-    const deepAsync = await innerAsync.deep;
-    expect(await deepAsync.a).toBe(44);
-    expect(await deepAsync.b).toBe(55);
-
-    // Write to nested field directly in async mode
-    await innerAsync.set('x', 600);
-    await deepAsync.set('a', 66);
-    expect(await innerAsync.x).toBe(600);
-    expect(await deepAsync.a).toBe(66);
-
-    // 3. Elegant Direct Instantiation allocation (allocSync routing)
     const elegantInst = new Outer();
     expect(elegantInst.size).toBe(20);
-    elegantInst.flag = 42;
-    elegantInst.inner = { x: 777, y: 888, deep: { a: 77, b: 88 } };
-
+    elegantInst.assign({
+      flag: 42,
+      inner: { x: 777, y: 888, deep: { a: 77, b: 88 } },
+    });
     expect(elegantInst.flag).toBe(42);
     expect(elegantInst.inner.x).toBe(777);
     expect(elegantInst.inner.y).toBe(888);
     expect(elegantInst.inner.deep.a).toBe(77);
     expect(elegantInst.inner.deep.b).toBe(88);
 
-    elegantInst.inner.x = 999;
-    elegantInst.inner.deep.a = 99;
-    expect(elegantInst.inner.x).toBe(999);
-    expect(elegantInst.inner.deep.a).toBe(99);
-
-    // 4. Elegant Direct Instantiation with Custom Memory Accessor (LocalMemoryAccessor)
-    const localAccessor = new LocalMemoryAccessor();
-    const elegantWithAccessor = new Outer(localAccessor);
-    expect(elegantWithAccessor.size).toBe(20);
-    elegantWithAccessor.flag = 55;
-    expect(elegantWithAccessor.flag).toBe(55);
+    const withArena = new Outer(localStructArena);
+    expect(withArena.size).toBe(20);
+    withArena.flag = 55;
+    expect(withArena.flag).toBe(55);
   });
 
-  test('should support quick constructor initialization and mass assignment (.assign)', async () => {
+  test('should support quick constructor initialization, mass assignment (.assign), and allocArray', () => {
     const DeepInner = struct({
       a: 'i32',
       b: 'i32',
@@ -461,47 +420,37 @@ describe('xffi > Struct and Memory Management', () => {
       inner: Inner,
     });
 
-    // 1. Quick constructor initialization (synchronous)
-    const outerSync = new Outer({
+    const outer = new Outer({
       flag: 12,
       inner: { x: 100, y: 200, deep: { a: 11, b: 22 } },
     });
+    expect(outer.flag).toBe(12);
+    expect(outer.inner.x).toBe(100);
+    expect(outer.inner.y).toBe(200);
+    expect(outer.inner.deep.a).toBe(11);
+    expect(outer.inner.deep.b).toBe(22);
 
-    expect(outerSync.flag).toBe(12);
-    expect(outerSync.inner.x).toBe(100);
-    expect(outerSync.inner.y).toBe(200);
-    expect(outerSync.inner.deep.a).toBe(11);
-    expect(outerSync.inner.deep.b).toBe(22);
-
-    // 2. Synchronous mass assignment via .assign()
-    outerSync.assign({
+    outer.assign({
       flag: 24,
       inner: { x: 300, y: 400, deep: { a: 33, b: 44 } },
     });
+    expect(outer.flag).toBe(24);
+    expect(outer.inner.x).toBe(300);
+    expect(outer.inner.y).toBe(400);
+    expect(outer.inner.deep.a).toBe(33);
+    expect(outer.inner.deep.b).toBe(44);
 
-    expect(outerSync.flag).toBe(24);
-    expect(outerSync.inner.x).toBe(300);
-    expect(outerSync.inner.y).toBe(400);
-    expect(outerSync.inner.deep.a).toBe(33);
-    expect(outerSync.inner.deep.b).toBe(44);
-
-    // 3. Async mass assignment via .assign()
-    const outerAsync = await Outer.alloc();
-    await outerAsync.assign({
-      flag: 42,
-      inner: { x: 500, y: 600, deep: { a: 55, b: 66 } },
-    });
-
-    expect(await outerAsync.flag).toBe(42);
-    const inner = await outerAsync.inner;
-    expect(await inner.x).toBe(500);
-    expect(await inner.y).toBe(600);
-    const deep = await inner.deep;
-    expect(await deep.a).toBe(55);
-    expect(await deep.b).toBe(66);
+    const arr = DeepInner.allocArray(3, [
+      { a: 1, b: 2 },
+      { a: 3, b: 4 },
+      { a: 5, b: 6 },
+    ]);
+    expect(arr).toHaveLength(3);
+    expect(arr[2]!.toJSON()).toEqual({ a: 5, b: 6 });
+    expect(arr[1]!.toNumber() - arr[0]!.toNumber()).toBe(DeepInner.size);
   });
 
-  test('should support quick value assignment during .alloc() and .allocSync()', async () => {
+  test('should support quick value assignment during .alloc()', () => {
     const DeepInner = struct({
       a: 'i32',
       b: 'i32',
@@ -516,57 +465,33 @@ describe('xffi > Struct and Memory Management', () => {
       inner: Inner,
     });
 
-    // 1. allocSync with initial values directly
-    const outerSync = Outer.allocSync({
+    const outer = Outer.alloc({
       flag: 99,
       inner: { x: 111, y: 222, deep: { a: 333, b: 444 } },
     });
-
-    expect(outerSync.flag).toBe(99);
-    expect(outerSync.inner.x).toBe(111);
-    expect(outerSync.inner.y).toBe(222);
-    expect(outerSync.inner.deep.a).toBe(333);
-    expect(outerSync.inner.deep.b).toBe(444);
-
-    // 2. alloc with initial values directly (async)
-    const outerAsync = await Outer.alloc({
-      flag: 88,
-      inner: { x: 555, y: 666, deep: { a: 777, b: 888 } },
-    });
-
-    expect(await outerAsync.flag).toBe(88);
-    const inner = await outerAsync.inner;
-    expect(await inner.x).toBe(555);
-    expect(await inner.y).toBe(666);
-    const deep = await inner.deep;
-    expect(await deep.a).toBe(777);
-    expect(await deep.b).toBe(888);
+    expect(outer.flag).toBe(99);
+    expect(outer.inner.x).toBe(111);
+    expect(outer.inner.y).toBe(222);
+    expect(outer.inner.deep.a).toBe(333);
+    expect(outer.inner.deep.b).toBe(444);
   });
 
-  test('should throw an error if an invalid field name is provided during value assignment', async () => {
+  test('should throw an error if an invalid field name is provided during value assignment', () => {
     const Simple = struct({
       x: 'i32',
     });
 
-    // 1. Constructor assignment
     expect(() => {
       new Simple({ y: 100 } as any);
     }).toThrow("Field 'y' does not exist in struct schema.");
 
-    // 2. assign() method
     const inst = new Simple();
     expect(() => {
       inst.assign({ y: 200 } as any);
     }).toThrow("Field 'y' does not exist in struct schema.");
 
-    // 3. allocSync() method
     expect(() => {
-      Simple.allocSync({ y: 300 } as any);
-    }).toThrow("Field 'y' does not exist in struct schema.");
-
-    // 4. alloc() method (async)
-    expect(async () => {
-      await Simple.alloc({ y: 400 } as any);
+      Simple.alloc({ y: 300 } as any);
     }).toThrow("Field 'y' does not exist in struct schema.");
   });
 });

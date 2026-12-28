@@ -188,7 +188,7 @@ function spawnDeElevated(
   }
   const hRestrictedToken = restrictedOut.readBigUInt64LE(0);
 
-  const startupInfo = StartupInfoA.allocSync();
+  const startupInfo = StartupInfoA.alloc();
   startupInfo.assign({
     cb: StartupInfoA.computed.totalSize,
     lpReserved: null,
@@ -210,7 +210,7 @@ function spawnDeElevated(
     hStdError: 0n,
   });
 
-  const processInfo = ProcessInformation.allocSync();
+  const processInfo = ProcessInformation.alloc();
   processInfo.assign({
     hProcess: 0n,
     hThread: 0n,

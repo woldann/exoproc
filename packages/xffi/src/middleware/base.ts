@@ -6,6 +6,7 @@ import type {
 } from '../iaccessor.js';
 import type { CFunction } from '../cfunction.js';
 import type { CMachineCode } from '../cmachinecode.js';
+import type { IStructArena } from '../struct/arena.js';
 import type { CCallResult } from '../types.js';
 import type { Pattern } from '../win/scanner.js';
 import { executeInCall, getActiveContext } from '../runner-context.js';
@@ -156,6 +157,14 @@ export class MiddlewareAccessor
 
   override async machineCode(machineCode: CMachineCode): Promise<number> {
     return this.backend.machineCode(machineCode);
+  }
+
+  getStructArena(): IStructArena | undefined {
+    return this.backend.getStructArena?.();
+  }
+
+  async ensureStructArena(): Promise<IStructArena | undefined> {
+    return this.backend.ensureStructArena?.();
   }
 
   override async *scan(

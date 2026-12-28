@@ -1,491 +1,414 @@
-import { ptr as bunPtr, toArrayBuffer } from 'bun:ffi';
+import { ptr as bunPtr, type Pointer, toArrayBuffer } from 'bun:ffi';
 import {
   type AddressLike,
-  localMemoryAccessor,
-  NativeMemory,
-  NativePointer,
   SyncNativeMemory,
   SyncNativePointer,
 } from '../pointer.js';
 import type { StructSchema } from '../types.js';
-import { compileStruct } from '../ffi.js';
-import type { IMemoryAccessor, ISyncMemoryAccessor } from '../iaccessor.js';
+import { compileStruct, resolveAddress } from '../ffi.js';
+import { getActiveArena } from '../runner-context.js';
 import {
-  readField,
-  readFieldAsync,
-  writeField,
-  writeFieldAsync,
-} from './field-io.js';
+  type IStructArena,
+  isStructAllocation,
+  isStructArena,
+  localStructArena,
+  type StructAllocation,
+} from './arena.js';
+import { readField, writeField } from './field-io.js';
 import type {
   IStruct,
-  ISyncStruct,
+  PlainStructType,
   StructConstructor,
   StructType,
-  SyncStructConstructor,
-  SyncStructType,
 } from './types.js';
 
-let classCache: WeakMap<StructSchema, any>;
-let asyncClassCache: WeakMap<StructSchema, any>;
+let classCache: WeakMap<StructSchema, any> | undefined;
 
-// -------------------------------------------------------------
+function isTypedArray(val: unknown): val is ArrayBufferView {
+  return ArrayBuffer.isView(val) && !(val instanceof DataView);
+}
 
-// SyncStruct Compilation
-// -------------------------------------------------------------
+function isAddressValue(val: unknown): val is AddressLike {
+  return (
+    typeof val === 'number' ||
+    typeof val === 'bigint' ||
+    (typeof val === 'object' && val !== null && 'address' in val)
+  );
+}
 
+interface ResolvedBacking {
+  address: number;
+  view: DataView;
+  buffer?: Buffer;
+  arena?: IStructArena;
+  isRevoked?: () => boolean;
+  initialValues?: Record<string, any>;
+}
+
+function resolveBacking(
+  length: number,
+  sourceOrValues?: unknown,
+  explicitValues?: unknown,
+): ResolvedBacking {
+  const safeLen = Math.max(length, 1);
+
+  // 1. Internal/explicit StructAllocation (e.g. from an arena or nested struct view)
+  if (isStructAllocation(sourceOrValues)) {
+    return {
+      address: sourceOrValues.address,
+      view: sourceOrValues.view,
+      buffer: sourceOrValues.buffer,
+      arena: sourceOrValues.arena,
+      isRevoked: sourceOrValues.isRevoked,
+      initialValues: explicitValues as Record<string, any> | undefined,
+    };
+  }
+
+  // 2. Explicit arena (`new RECT(myArena)` or `new RECT(myArena, { left: 1 })`)
+  if (isStructArena(sourceOrValues)) {
+    const alloc: StructAllocation = sourceOrValues.alloc(safeLen);
+    return {
+      address: alloc.address,
+      view: alloc.view,
+      buffer: alloc.buffer,
+      arena: alloc.arena ?? sourceOrValues,
+      isRevoked: alloc.isRevoked,
+      initialValues: explicitValues as Record<string, any> | undefined,
+    };
+  }
+
+  // 3. Existing host Buffer / TypedArray / DataView (zero-copy view)
+  if (ArrayBuffer.isView(sourceOrValues)) {
+    const byteOffset = sourceOrValues.byteOffset;
+    const byteLength = Math.min(sourceOrValues.byteLength, safeLen);
+    const view = new DataView(sourceOrValues.buffer, byteOffset, byteLength);
+    const buffer = Buffer.from(sourceOrValues.buffer, byteOffset, byteLength);
+    return {
+      address: Number(bunPtr(sourceOrValues as any)),
+      view,
+      buffer,
+      initialValues: explicitValues as Record<string, any> | undefined,
+    };
+  }
+
+  // 4. Raw host-local virtual address (`new Point(ptrAddr)`)
+  if (isAddressValue(sourceOrValues)) {
+    const addr = resolveAddress(sourceOrValues);
+    if (addr === 0) {
+      return {
+        address: 0,
+        view: new DataView(new ArrayBuffer(0)),
+      };
+    }
+    const ab = toArrayBuffer(addr as Pointer, 0, safeLen);
+    return {
+      address: addr,
+      view: new DataView(ab),
+      buffer: Buffer.from(ab),
+      initialValues: explicitValues as Record<string, any> | undefined,
+    };
+  }
+
+  // 5. Default / initialValues object -> allocate from ambient arena (or localStructArena)
+  const arena = getActiveArena() ?? localStructArena;
+  const alloc = arena.alloc(safeLen);
+  return {
+    address: alloc.address,
+    view: alloc.view,
+    buffer: alloc.buffer,
+    arena: alloc.arena ?? arena,
+    isRevoked: alloc.isRevoked,
+    initialValues:
+      sourceOrValues && typeof sourceOrValues === 'object'
+        ? (sourceOrValues as Record<string, any>)
+        : undefined,
+  };
+}
+
+function serializeValue(val: any): any {
+  if (val && typeof val === 'object') {
+    if (typeof val.toJSON === 'function') return val.toJSON();
+    if (isTypedArray(val)) return Array.from(val as any);
+  }
+  return val;
+}
+
+function formatFieldValue(val: any): string {
+  if (isTypedArray(val)) {
+    return `[${val.toString()}]`;
+  }
+  return String(val);
+}
+
+/**
+ * Returns (and caches) the single synchronous compiled class for `schema`.
+ *
+ * Every struct instance wraps a host-accessible `DataView` (either a local
+ * `Buffer` or a mapped `NShmArena` slab slice) and exposes `address` as the
+ * native virtual address seen by the target (or local) process.
+ */
 export function getCompiledClass(schema: StructSchema) {
   if (!classCache) {
     classCache = new WeakMap<StructSchema, any>();
   }
   let CompiledClass = classCache.get(schema);
-  if (!CompiledClass) {
-    const computed = compileStruct(schema);
-    const length = computed.totalSize;
+  if (CompiledClass) return CompiledClass;
 
-    CompiledClass = class extends SyncNativeMemory implements ISyncStruct {
-      public readonly _view: DataView;
-      public readonly _accessor: ISyncMemoryAccessor;
-      public readonly _backingBuffer?: Buffer;
+  const computed = compileStruct(schema);
+  const length = computed.totalSize;
 
-      static alloc(accessor?: ISyncMemoryAccessor) {
-        const resolvedAccessor = accessor ?? localMemoryAccessor;
-        const address = resolvedAccessor.allocSync(length);
-        return new CompiledClass(address, resolvedAccessor);
+  CompiledClass = class extends SyncNativeMemory implements IStruct {
+    public readonly _view: DataView;
+    public readonly _backingBuffer?: Buffer;
+    public readonly _arena?: IStructArena;
+    private readonly _isRevoked?: () => boolean;
+    private _freed = false;
+
+    static readonly size = length;
+    static readonly schema = schema;
+    static readonly computed = computed;
+    static readonly isStructClass = true as const;
+
+    static offsetOf(fieldName: string): number {
+      const field = computed.fields[fieldName];
+      if (!field) {
+        throw new Error(
+          `Field '${fieldName}' does not exist in struct schema.`,
+        );
       }
-
-      static allocSync(accessor?: ISyncMemoryAccessor) {
-        return this.alloc(accessor);
-      }
-
-      constructor(
-        addressOrAccessor?: AddressLike | ISyncMemoryAccessor | any,
-        accessor?: ISyncMemoryAccessor,
-      ) {
-        let buffer: Buffer | undefined;
-        let actualAddress: number | bigint;
-        let resolvedAccessor: ISyncMemoryAccessor;
-        let initialValues: any = undefined;
-
-        if (
-          addressOrAccessor !== undefined &&
-          addressOrAccessor !== null &&
-          typeof addressOrAccessor === 'object'
-        ) {
-          if ('address' in addressOrAccessor) {
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-          } else if (
-            'readSync' in addressOrAccessor ||
-            'allocSync' in addressOrAccessor
-          ) {
-            resolvedAccessor = addressOrAccessor as any;
-            addressOrAccessor = undefined;
-          } else if (ArrayBuffer.isView(addressOrAccessor)) {
-            buffer = Buffer.from(
-              addressOrAccessor.buffer,
-              addressOrAccessor.byteOffset,
-              addressOrAccessor.byteLength,
-            );
-            actualAddress = Number(bunPtr(addressOrAccessor as any));
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-          } else {
-            initialValues = addressOrAccessor;
-            addressOrAccessor = undefined;
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-          }
-        } else {
-          resolvedAccessor = accessor ?? localMemoryAccessor;
-        }
-
-        if (resolvedAccessor && !('readSync' in resolvedAccessor)) {
-          throw new Error(
-            'Synchronous operations are not supported on this async-only MemoryAccessor. Use Struct instead.',
-          );
-        }
-
-        if (addressOrAccessor === undefined) {
-          if ((resolvedAccessor as any).isDirectLocal) {
-            const u8 = new Uint8Array(length);
-            buffer = Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
-            actualAddress = Number(bunPtr(u8));
-          } else {
-            actualAddress = resolvedAccessor.allocSync(length) as any;
-          }
-        } else if (
-          typeof addressOrAccessor === 'object' &&
-          'address' in addressOrAccessor
-        ) {
-          actualAddress = addressOrAccessor.address as any;
-        } else {
-          actualAddress = addressOrAccessor as any;
-        }
-
-        super(actualAddress as any, length);
-        this._accessor = resolvedAccessor;
-
-        if (buffer) {
-          this._backingBuffer = buffer;
-          this._view = new DataView(
-            buffer.buffer,
-            buffer.byteOffset,
-            buffer.byteLength,
-          );
-        } else {
-          const addrNum = Number(this.address);
-          if ((resolvedAccessor as any).isDirectLocal && addrNum > 0) {
-            const ab = toArrayBuffer(addrNum as any, 0, length);
-            this._view = new DataView(ab);
-          } else {
-            this._view = new DataView(new ArrayBuffer(0));
-          }
-        }
-
-        if (initialValues) {
-          this.assign(initialValues);
-        }
-      }
-
-      assign(values: any): this {
-        if (!values) return this;
-        for (const [k, v] of Object.entries(values)) {
-          if (v !== undefined) {
-            const field = computed.fields[k];
-            if (!field) {
-              throw new Error(`Field '${k}' does not exist in struct schema.`);
-            }
-            (this as any)[k] = v;
-          }
-        }
-        return this;
-      }
-
-      get(fieldName: string): any {
-        const field = computed.fields[fieldName];
-        if (!field) {
-          throw new Error(
-            `Field '${fieldName}' does not exist in struct schema.`,
-          );
-        }
-        return readField(this, field);
-      }
-
-      set(fieldName: string, value: any): any {
-        const field = computed.fields[fieldName];
-        if (!field) {
-          throw new Error(
-            `Field '${fieldName}' does not exist in struct schema.`,
-          );
-        }
-        return writeField(this, field, value);
-      }
-
-      getAsync(fieldName: string): Promise<any> {
-        try {
-          return Promise.resolve(this.get(fieldName));
-        } catch (err) {
-          return Promise.reject(err);
-        }
-      }
-
-      setAsync(fieldName: string, value: any): Promise<void> {
-        try {
-          this.set(fieldName, value);
-          return Promise.resolve();
-        } catch (err) {
-          return Promise.reject(err);
-        }
-      }
-
-      override toString(): string {
-        const hexAddr = SyncNativePointer.prototype.toString.call(this);
-        if (Number(this.address) <= 0) {
-          return `SyncStruct { <cannot read fields: invalid or pseudo-handle address> } at ${hexAddr} (${length} bytes)`;
-        }
-        const fieldsStr = Object.keys(schema)
-          .map((key) => {
-            const val = (this as any)[key];
-            if (
-              val instanceof Uint8Array ||
-              val instanceof Int8Array ||
-              val instanceof Uint16Array ||
-              val instanceof Int16Array ||
-              val instanceof Uint32Array ||
-              val instanceof Int32Array ||
-              val instanceof Float32Array ||
-              val instanceof Float64Array ||
-              val instanceof BigInt64Array ||
-              val instanceof BigUint64Array
-            ) {
-              return `${key}: [${val.toString()}]`;
-            }
-            return `${key}: ${val}`;
-          })
-          .join(', ');
-        return `SyncStruct { ${fieldsStr} } at ${hexAddr} (${length} bytes)`;
-      }
-    };
-
-    // Dynamically compile properties onto the prototype of CompiledClass
-    for (const key of Object.keys(computed.fields)) {
-      Object.defineProperty(CompiledClass.prototype, key, {
-        get() {
-          return this.get(key);
-        },
-        set(value) {
-          this.set(key, value);
-        },
-        enumerable: true,
-        configurable: true,
-      });
+      return field.offset;
     }
 
-    classCache.set(schema, CompiledClass);
+    static alloc(arenaOrValues?: unknown, values?: unknown) {
+      if (isStructArena(arenaOrValues)) {
+        return new CompiledClass(arenaOrValues, values);
+      }
+      return new CompiledClass(arenaOrValues);
+    }
+
+    static allocArray(
+      countOrArena: number | IStructArena,
+      countOrValues?: number | Array<Record<string, any> | undefined>,
+      maybeValues?: Array<Record<string, any> | undefined>,
+    ) {
+      const explicitArena = isStructArena(countOrArena)
+        ? countOrArena
+        : undefined;
+      const arena = explicitArena ?? getActiveArena() ?? localStructArena;
+      const count = explicitArena
+        ? (countOrValues as number)
+        : (countOrArena as number);
+      const initialValues = explicitArena
+        ? maybeValues
+        : (countOrValues as Array<Record<string, any> | undefined> | undefined);
+
+      const block = arena.alloc(length * count);
+      const instances: any[] = [];
+      for (let i = 0; i < count; i++) {
+        const byteOffset = i * length;
+        const view = new DataView(
+          block.view.buffer,
+          block.view.byteOffset + byteOffset,
+          length,
+        );
+        const childAlloc: StructAllocation = {
+          address: block.address + byteOffset,
+          view,
+          buffer: block.buffer
+            ? block.buffer.subarray(byteOffset, byteOffset + length)
+            : undefined,
+          arena: block.arena ?? arena,
+          isRevoked: block.isRevoked,
+        };
+        const instance = new CompiledClass(childAlloc);
+        if (initialValues && initialValues[i]) {
+          instance.assign(initialValues[i]);
+        }
+        instances.push(instance);
+      }
+      return instances;
+    }
+
+    constructor(sourceOrValues?: unknown, explicitValues?: unknown) {
+      const backing = resolveBacking(length, sourceOrValues, explicitValues);
+      super(backing.address, length);
+      this._view = backing.view;
+      this._backingBuffer = backing.buffer;
+      this._arena = backing.arena;
+      this._isRevoked = backing.isRevoked;
+
+      if (backing.initialValues) {
+        this.assign(backing.initialValues);
+      }
+    }
+
+    private assertAlive(): void {
+      if (this._freed || this._isRevoked?.()) {
+        throw new Error(
+          `Struct memory at ${SyncNativePointer.prototype.toString.call(this)} has been freed or revoked.`,
+        );
+      }
+      if (this._view.byteLength < length && Number(this.address) === 0) {
+        throw new Error('Cannot access fields of a NULL struct pointer.');
+      }
+    }
+
+    get(fieldName: string): any {
+      this.assertAlive();
+      const field = computed.fields[fieldName];
+      if (!field) {
+        throw new Error(
+          `Field '${fieldName}' does not exist in struct schema.`,
+        );
+      }
+      return readField(this, field);
+    }
+
+    set(fieldName: string, value: any): void {
+      this.assertAlive();
+      const field = computed.fields[fieldName];
+      if (!field) {
+        throw new Error(
+          `Field '${fieldName}' does not exist in struct schema.`,
+        );
+      }
+      writeField(this, field, value);
+    }
+
+    assign(values: any): this {
+      if (!values) return this;
+      this.assertAlive();
+      for (const [k, v] of Object.entries(values)) {
+        if (v !== undefined) {
+          this.set(k, v);
+        }
+      }
+      return this;
+    }
+
+    copyFrom(data: Uint8Array, offset = 0): void {
+      this.assertAlive();
+      const dst = new Uint8Array(
+        this._view.buffer,
+        this._view.byteOffset + offset,
+        this._view.byteLength - offset,
+      );
+      dst.set(
+        data.byteLength > dst.byteLength
+          ? data.subarray(0, dst.byteLength)
+          : data,
+      );
+    }
+
+    toBuffer(): Buffer {
+      this.assertAlive();
+      return Buffer.from(
+        this._view.buffer,
+        this._view.byteOffset,
+        this._view.byteLength,
+      );
+    }
+
+    override readSync(size: number, offset = 0): Buffer {
+      this.assertAlive();
+      return Buffer.from(
+        this._view.buffer,
+        this._view.byteOffset + offset,
+        size,
+      );
+    }
+
+    override writeSync(data: Buffer | Uint8Array, offset = 0): number {
+      this.copyFrom(data, offset);
+      return data.byteLength;
+    }
+
+    override freeSync(): boolean {
+      if (this._freed) return false;
+      this._freed = true;
+      if (this._arena) {
+        this._arena.free(this.address);
+      }
+      return true;
+    }
+
+    override async free(accessor?: any): Promise<boolean> {
+      if (this._arena) {
+        return this.freeSync();
+      }
+      return super.free(accessor);
+    }
+
+    dispose(): void {
+      this.freeSync();
+    }
+
+    [Symbol.dispose](): void {
+      this.dispose();
+    }
+
+    toJSON(): Record<string, any> {
+      if (this._freed || this._isRevoked?.() || Number(this.address) === 0) {
+        return {};
+      }
+      const out: Record<string, any> = {};
+      for (const key of Object.keys(schema)) {
+        if (key === '_isUnion') continue;
+        out[key] = serializeValue(this.get(key));
+      }
+      return out;
+    }
+
+    override toString(): string {
+      const hexAddr = SyncNativePointer.prototype.toString.call(this);
+      if (this._freed || this._isRevoked?.()) {
+        return `Struct { <freed> } at ${hexAddr} (${length} bytes)`;
+      }
+      if (Number(this.address) === 0) {
+        return `Struct { <null> } at ${hexAddr} (${length} bytes)`;
+      }
+      const fieldsStr = Object.keys(schema)
+        .filter((k) => k !== '_isUnion')
+        .map((key) => `${key}: ${formatFieldValue(this.get(key))}`)
+        .join(', ');
+      return `Struct { ${fieldsStr} } at ${hexAddr} (${length} bytes)`;
+    }
+  };
+
+  for (const key of Object.keys(computed.fields)) {
+    Object.defineProperty(CompiledClass.prototype, key, {
+      get() {
+        return this.get(key);
+      },
+      set(value) {
+        this.set(key, value);
+      },
+      enumerable: true,
+      configurable: true,
+    });
   }
+
+  classCache.set(schema, CompiledClass);
   return CompiledClass;
 }
 
-export const SyncStruct: SyncStructConstructor = function <
-  S extends StructSchema,
->(
-  schema: S,
-  address?: AddressLike,
-  accessor?: ISyncMemoryAccessor,
-): SyncStructType<S> {
-  const CompiledClass = getCompiledClass(schema);
-  return new CompiledClass(address, accessor) as any;
-} as any;
-
-SyncStruct.alloc = function <S extends StructSchema>(
-  schema: S,
-  accessor?: ISyncMemoryAccessor,
-): SyncStructType<S> {
-  const resolvedAccessor = accessor ?? localMemoryAccessor;
-  const computed = compileStruct(schema);
-  const length = computed.totalSize;
-
-  const address = resolvedAccessor.allocSync(length);
-  return new SyncStruct(schema, address, resolvedAccessor);
-};
-
-// -------------------------------------------------------------
-// Struct (Async) Implementation
-// -------------------------------------------------------------
-
-export function getCompiledAsyncClass(schema: StructSchema) {
-  if (!asyncClassCache) {
-    asyncClassCache = new WeakMap<StructSchema, any>();
-  }
-  let AsyncCompiledClass = asyncClassCache.get(schema);
-  if (!AsyncCompiledClass) {
-    const computed = compileStruct(schema);
-    const length = computed.totalSize;
-
-    AsyncCompiledClass = class extends NativeMemory implements IStruct {
-      public readonly _accessor: IMemoryAccessor;
-      public readonly _backingBuffer?: Buffer;
-
-      static async alloc(accessor?: IMemoryAccessor) {
-        const resolvedAccessor = accessor ?? localMemoryAccessor;
-        let address: AddressLike;
-        if ('alloc' in resolvedAccessor) {
-          address = await (resolvedAccessor as IMemoryAccessor).alloc(length);
-        } else {
-          address = (resolvedAccessor as ISyncMemoryAccessor).allocSync(length);
-        }
-        return new AsyncCompiledClass(address, resolvedAccessor);
-      }
-
-      static allocSync(accessor?: IMemoryAccessor) {
-        const resolvedAccessor = accessor ?? localMemoryAccessor;
-        if ('allocSync' in resolvedAccessor) {
-          const address = (resolvedAccessor as ISyncMemoryAccessor).allocSync(
-            length,
-          );
-          return new AsyncCompiledClass(address, resolvedAccessor);
-        }
-        throw new Error(
-          'Synchronous allocation is not supported on this async-only MemoryAccessor.',
-        );
-      }
-
-      constructor(
-        addressOrAccessor?: AddressLike | IMemoryAccessor,
-        accessor?: IMemoryAccessor,
-      ) {
-        let buffer: Buffer | undefined;
-        let actualAddress: number | bigint;
-        let resolvedAccessor: IMemoryAccessor;
-        let initialValues: any = undefined;
-
-        if (
-          addressOrAccessor !== undefined &&
-          addressOrAccessor !== null &&
-          typeof addressOrAccessor === 'object'
-        ) {
-          if ('address' in addressOrAccessor) {
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-            actualAddress = (addressOrAccessor as any).address;
-          } else if (
-            'read' in addressOrAccessor ||
-            'alloc' in addressOrAccessor
-          ) {
-            resolvedAccessor = addressOrAccessor as any;
-            addressOrAccessor = undefined;
-            actualAddress = undefined as any;
-          } else if (ArrayBuffer.isView(addressOrAccessor)) {
-            buffer = Buffer.from(
-              addressOrAccessor.buffer,
-              addressOrAccessor.byteOffset,
-              addressOrAccessor.byteLength,
-            );
-            actualAddress = Number(bunPtr(addressOrAccessor as any));
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-          } else {
-            initialValues = addressOrAccessor;
-            addressOrAccessor = undefined;
-            actualAddress = undefined as any;
-            resolvedAccessor = accessor ?? localMemoryAccessor;
-          }
-        } else {
-          actualAddress = addressOrAccessor as any;
-          resolvedAccessor = accessor ?? localMemoryAccessor;
-        }
-
-        if (actualAddress === undefined) {
-          if ((resolvedAccessor as any).isDirectLocal) {
-            const u8 = new Uint8Array(length);
-            buffer = Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
-            actualAddress = Number(bunPtr(u8));
-          } else {
-            throw new Error(
-              'Cannot implicitly allocate memory synchronously in Struct constructor. Please allocate memory asynchronously first using allocAsync(), then pass the resolved address to the Struct constructor.',
-            );
-          }
-        }
-
-        super(actualAddress as any, length);
-        this._accessor = resolvedAccessor;
-        if (buffer) {
-          this._backingBuffer = buffer;
-        }
-
-        if (initialValues) {
-          this.assign(initialValues);
-        }
-      }
-
-      async assign(values: any): Promise<this> {
-        if (!values) return this;
-        for (const [k, v] of Object.entries(values)) {
-          if (v !== undefined) {
-            await this.set(k, v);
-          }
-        }
-        return this;
-      }
-
-      async get(fieldName: string): Promise<any> {
-        const field = computed.fields[fieldName];
-        if (!field) {
-          throw new Error(
-            `Field '${fieldName}' does not exist in struct schema.`,
-          );
-        }
-        return readFieldAsync(this, field);
-      }
-
-      async set(fieldName: string, value: any): Promise<void> {
-        const field = computed.fields[fieldName];
-        if (!field) {
-          throw new Error(
-            `Field '${fieldName}' does not exist in struct schema.`,
-          );
-        }
-        await writeFieldAsync(this, field, value);
-      }
-
-      async getAsync(fieldName: string): Promise<any> {
-        return this.get(fieldName);
-      }
-
-      async setAsync(fieldName: string, value: any): Promise<void> {
-        await this.set(fieldName, value);
-      }
-
-      async toStringAsync(): Promise<string> {
-        const hexAddr = NativePointer.prototype.toString.call(this);
-        if (Number(this.address) <= 0) {
-          return `Struct { <cannot read fields: invalid or pseudo-handle address> } at ${hexAddr} (${length} bytes)`;
-        }
-        const fieldPromises = Object.keys(schema).map(async (key) => {
-          const val = await this.get(key);
-          if (
-            val instanceof Uint8Array ||
-            val instanceof Int8Array ||
-            val instanceof Uint16Array ||
-            val instanceof Int16Array ||
-            val instanceof Uint32Array ||
-            val instanceof Int32Array ||
-            val instanceof Float32Array ||
-            val instanceof Float64Array ||
-            val instanceof BigInt64Array ||
-            val instanceof BigUint64Array
-          ) {
-            return `${key}: [${val.toString()}]`;
-          }
-          return `${key}: ${val}`;
-        });
-        const fieldsStr = (await Promise.all(fieldPromises)).join(', ');
-        return `Struct { ${fieldsStr} } at ${hexAddr} (${length} bytes)`;
-      }
-
-      override toString(): string {
-        const hexAddr = NativePointer.prototype.toString.call(this);
-        return `Struct { <async fields: use await struct.toStringAsync() or await getters> } at ${hexAddr} (${length} bytes)`;
-      }
-    };
-
-    // Dynamically compile properties onto the prototype of AsyncCompiledClass
-    for (const key of Object.keys(computed.fields)) {
-      Object.defineProperty(AsyncCompiledClass.prototype, key, {
-        get() {
-          return this.get(key);
-        },
-        set(value) {
-          this.set(key, value);
-        },
-        enumerable: true,
-        configurable: true,
-      });
-    }
-
-    asyncClassCache.set(schema, AsyncCompiledClass);
-  }
-  return AsyncCompiledClass;
-}
-
+/**
+ * Dynamic one-off struct factory (`new Struct(schema, ...)` or `Struct.alloc(schema, ...)`).
+ */
 export const Struct: StructConstructor = function <S extends StructSchema>(
   schema: S,
-  address?: AddressLike,
-  accessor?: IMemoryAccessor,
+  sourceOrValues?: unknown,
+  values?: Partial<PlainStructType<S>>,
 ): StructType<S> {
-  const CompiledClass = getCompiledAsyncClass(schema);
-  return new CompiledClass(address, accessor) as any;
+  const CompiledClass = getCompiledClass(schema);
+  return new CompiledClass(sourceOrValues, values);
 } as any;
 
-Struct.alloc = async function <S extends StructSchema>(
+Struct.alloc = function <S extends StructSchema>(
   schema: S,
-  accessor?: IMemoryAccessor,
-): Promise<StructType<S>> {
-  const resolvedAccessor = accessor ?? localMemoryAccessor;
-  const computed = compileStruct(schema);
-  const length = computed.totalSize;
-
-  let address: AddressLike;
-  if ('alloc' in resolvedAccessor) {
-    address = await (resolvedAccessor as IMemoryAccessor).alloc(length);
-  } else {
-    address = (resolvedAccessor as ISyncMemoryAccessor).allocSync(length);
-  }
-
-  return new Struct(schema, address, resolvedAccessor);
+  arenaOrValues?: IStructArena | Partial<PlainStructType<S>>,
+  values?: Partial<PlainStructType<S>>,
+): StructType<S> {
+  const CompiledClass = getCompiledClass(schema);
+  return CompiledClass.alloc(arenaOrValues, values);
 };

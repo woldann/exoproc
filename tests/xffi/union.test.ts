@@ -20,7 +20,7 @@ describe('C-Style Unions', () => {
       asBytes: 'u8[4]',
     });
 
-    const instance = MyUnion.allocSync();
+    const instance = MyUnion.alloc();
 
     // Set as int
     instance.asInt = 0x12345678;
@@ -72,7 +72,7 @@ describe('C-Style Unions', () => {
       },
     );
 
-    const c = ColorUnion.allocSync();
+    const c = ColorUnion.alloc();
     c.rgba = 0xaaffcc11; // A=AA, B=FF, G=CC, R=11
 
     expect(lib.symbols.get_red(c)).toBe(0x11);

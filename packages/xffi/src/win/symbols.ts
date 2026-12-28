@@ -13,7 +13,13 @@ import {
   NativeMemory,
   SyncNativeMemory,
 } from '../pointer.js';
-import { struct, union, Struct, SyncStruct } from '../struct/index.js';
+import {
+  struct,
+  union,
+  Struct,
+  LocalStructArena,
+  localStructArena,
+} from '../struct/index.js';
 import {
   ffi,
   sizeof,
@@ -32,7 +38,11 @@ import { ccallback } from '../ccallback.js';
 import { cmachinecode, createMachineCode } from '../cmachinecode.js';
 import type { CFunction } from '../cfunction.js';
 import type { IMemoryAccessor } from '../iaccessor.js';
-import { getActiveContext, registerScopeFactory } from '../runner-context.js';
+import {
+  getActiveArena,
+  getActiveContext,
+  registerScopeFactory,
+} from '../runner-context.js';
 import {
   WCHAR,
   CHAR,
@@ -558,7 +568,13 @@ export function createScope(
     struct,
     union,
     Struct,
-    SyncStruct,
+    LocalStructArena,
+    localStructArena,
+    get arena() {
+      return (
+        getActiveArena() ?? accessor.getStructArena?.() ?? localStructArena
+      );
+    },
     NativePointer,
     SyncNativePointer,
     NativeMemory,

@@ -9,6 +9,7 @@ import type { MemoryBasicInformation } from './win/structs.js';
 import type { CCallResult } from './types.js';
 import type { Pattern } from './win/scanner.js';
 import type { CMachineCode } from './cmachinecode.js';
+import type { IStructArena } from './struct/arena.js';
 
 export interface AllocNearOptions {
   /** Max distance (bytes) from `target` to search in either direction. Default: ~2GB (5-byte JMP reach). */
@@ -131,6 +132,8 @@ export interface IMemoryAccessor {
     pattern: Pattern | string,
   ): AsyncGenerator<NativeMemory>;
   machineCode(machineCode: CMachineCode): Promise<number>;
+  getStructArena?(): IStructArena | undefined;
+  ensureStructArena?(): Promise<IStructArena | undefined>;
   run?<T>(fn: () => Promise<T> | T): Promise<T>;
 }
 

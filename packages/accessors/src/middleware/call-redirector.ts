@@ -9,7 +9,9 @@ import {
   computeNearAllocRange,
   DEFAULT_MACHINECODE_ALIGNMENT,
   freeRegionCandidate,
+  getActiveArena,
   isModuleLoadedInProcess,
+  type IStructArena,
   Kernel32Impl,
   MemoryBasicInformation,
   MemoryFreeType,
@@ -345,6 +347,7 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
     funcName: string | undefined,
     type: CTypeOrString | undefined | null,
     val: any,
+    arena?: IStructArena,
   ): { buf: Buffer; writeBackTarget?: Buffer } | null {
     const normType = normalizeType(type);
     if (normType === 'cstring' && typeof val === 'string') {
@@ -370,6 +373,15 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
       }
     }
     if (val && typeof val === 'object') {
+      // Values already owned by the accessor's arena live at valid target
+      // addresses mapped into host RAM: pass `val.address` directly with zero copy.
+      if (
+        arena?.ownsAddress &&
+        'address' in val &&
+        arena.ownsAddress(val.address)
+      ) {
+        return null;
+      }
       if (Buffer.isBuffer(val)) {
         return { buf: val, writeBackTarget: val };
       }
@@ -391,7 +403,10 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
       address: number;
       size: number;
       writeBackTarget?: Buffer;
+      arena?: IStructArena;
+      localView?: Uint8Array;
     }[] = [];
+    const activeArena = getActiveArena() ?? this.root.getStructArena?.();
 
     try {
       const signatureArgs = func.args || [];
@@ -401,6 +416,7 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
           func.name,
           signatureArgs[i] || '',
           args[i],
+          activeArena,
         );
         if (!info) {
           if (
@@ -412,6 +428,33 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
           continue;
         }
         const allocLen = Math.max(info.buf.length, 1);
+        if (activeArena) {
+          let slot: ReturnType<IStructArena['alloc']> | null = null;
+          try {
+            slot = activeArena.alloc(allocLen);
+          } catch {
+            slot = null;
+          }
+          if (slot) {
+            const viewBytes = new Uint8Array(
+              slot.view.buffer,
+              slot.view.byteOffset,
+              slot.view.byteLength,
+            );
+            if (info.buf.length > 0) {
+              viewBytes.set(info.buf);
+            }
+            tempAllocations.push({
+              address: slot.address,
+              size: allocLen,
+              writeBackTarget: info.writeBackTarget,
+              arena: activeArena,
+              localView: viewBytes,
+            });
+            modifiedArgs[i] = slot.address;
+            continue;
+          }
+        }
         const remoteAddr = Number(await this.root.alloc(allocLen));
         if (info.buf.length > 0) {
           await this.root.write(remoteAddr, info.buf);
@@ -429,6 +472,12 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
       for (const alloc of tempAllocations) {
         if (alloc.writeBackTarget && alloc.writeBackTarget.length > 0) {
           try {
+            if (alloc.localView) {
+              alloc.writeBackTarget.set(
+                alloc.localView.subarray(0, alloc.writeBackTarget.length),
+              );
+              continue;
+            }
             const remoteBytes = await this.root.read(
               alloc.address,
               alloc.writeBackTarget.length,
@@ -451,7 +500,11 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
     } finally {
       for (const alloc of tempAllocations) {
         try {
-          await this.root.free(alloc.address, alloc.size);
+          if (alloc.arena) {
+            alloc.arena.free(alloc.address);
+          } else {
+            await this.root.free(alloc.address, alloc.size);
+          }
         } catch {
           // ignore cleanup errors
         }

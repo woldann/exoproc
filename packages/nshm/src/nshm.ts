@@ -35,6 +35,11 @@ const DUMMY_PROCESS_ACCESS = ProcessAccess.ALL_ACCESS;
  */
 const CURRENT_PROCESS_PSEUDO_HANDLE = INVALID_HANDLE_VALUE;
 
+import { NShmArena } from './arena.js';
+
+/** Default size (bytes) for the lazily mapped `NShmArena` shared-memory slab. */
+export const DEFAULT_NSHM_ARENA_SIZE = 256 * 1024;
+
 export interface NShmOptions {
   /**
    * Executable the shared dummy process (see `exoproc-dummy`) is spawned
@@ -62,6 +67,8 @@ export interface NShmOptions {
   dummyArgs?: string[];
   /** Desired access for the local `MapViewOfFile`. Default: read+write. */
   mapAccess?: FileMapAccess;
+  /** Initial size (bytes) of the shared `NShmArena` slab. Default: 256 KB. */
+  arenaSize?: number;
 }
 
 /** Per-`alloc()` bookkeeping for one shared memory region. */
@@ -177,6 +184,8 @@ export const closeGlobalDummyProcess = closeSharedDummyProcess;
  */
 export class NShm extends MiddlewareAccessor {
   private readonly regions = new Map<number, NShmRegion>();
+  public readonly arena = new NShmArena();
+  private arenaInitPromise: Promise<NShmArena> | null = null;
 
   constructor(
     backend: ICallableMemoryAccessor,
@@ -186,28 +195,8 @@ export class NShm extends MiddlewareAccessor {
     super(backend, root);
   }
 
-  private findRegion(
-    address: AddressLike,
-  ): { region: NShmRegion; offset: number } | null {
-    const addr = Number(resolveAddress(address));
-    for (const region of this.regions.values()) {
-      if (addr >= region.targetView && addr < region.targetView + region.size) {
-        return { region, offset: addr - region.targetView };
-      }
-    }
-    return null;
-  }
-
-  override async alloc(
-    size: number,
-    address: AddressLike | null = null,
-    protection: number = MemoryProtection.READWRITE,
-    allocationType?: number,
-  ): Promise<AddressLike> {
-    if (protection !== MemoryProtection.READWRITE || address !== null) {
-      return super.alloc(size, address, protection, allocationType);
-    }
-
+  private async mapSharedSection(size: number): Promise<NShmRegion> {
+    const protection = MemoryProtection.READWRITE;
     // Every internal op below goes through `this.backend` directly (the raw
     // target accessor this NShm wraps), never `this.root` -- `this.root`
     // may route back down into this very `alloc()` override (if this NShm
@@ -337,14 +326,92 @@ export class NShm extends MiddlewareAccessor {
       );
     }
 
-    this.regions.set(targetView, {
+    return {
       targetMappingHandle: hMapping,
       targetView,
       localMappingHandle,
       localView,
       size,
-    });
-    return targetView;
+    };
+  }
+
+  private findRegion(
+    address: AddressLike,
+  ): { region: NShmRegion; offset: number } | null {
+    const addr = Number(resolveAddress(address));
+    for (const region of this.regions.values()) {
+      if (addr >= region.targetView && addr < region.targetView + region.size) {
+        return { region, offset: addr - region.targetView };
+      }
+    }
+    return null;
+  }
+
+  private findLocalView(address: AddressLike): number | null {
+    const hit = this.findRegion(address);
+    if (hit) return hit.region.localView + hit.offset;
+    return this.arena.getLocalView(address);
+  }
+
+  /**
+   * Lazily maps the first shared-memory slab for {@link arena} so synchronous
+   * `new MyStruct()` / `arena.alloc()` calls inside `run()` or `execute_code()`
+   * work with zero remote syscalls.
+   */
+  async ensureArena(size?: number): Promise<NShmArena> {
+    if (
+      this.arena.isReady &&
+      (size === undefined || this.arena.stats().freeBytes >= size)
+    ) {
+      return this.arena;
+    }
+    if (!this.arenaInitPromise) {
+      const slabSize = Math.max(
+        size ?? 0,
+        this.options.arenaSize ?? DEFAULT_NSHM_ARENA_SIZE,
+      );
+      this.arenaInitPromise = this.growArena(slabSize)
+        .then(() => this.arena)
+        .finally(() => {
+          this.arenaInitPromise = null;
+        });
+    }
+    return this.arenaInitPromise;
+  }
+
+  /** Maps an additional shared-memory slab into {@link arena}. */
+  async growArena(size?: number): Promise<NShmArena> {
+    const slabSize = size ?? this.options.arenaSize ?? DEFAULT_NSHM_ARENA_SIZE;
+    const region = await this.mapSharedSection(slabSize);
+    this.arena.addSlab(
+      region.targetView,
+      region.localView,
+      region.localMappingHandle,
+      region.size,
+    );
+    return this.arena;
+  }
+
+  override getStructArena(): NShmArena | undefined {
+    return this.arena.isReady ? this.arena : undefined;
+  }
+
+  override async ensureStructArena(): Promise<NShmArena> {
+    return this.ensureArena();
+  }
+
+  override async alloc(
+    size: number,
+    address: AddressLike | null = null,
+    protection: number = MemoryProtection.READWRITE,
+    allocationType?: number,
+  ): Promise<AddressLike> {
+    if (protection !== MemoryProtection.READWRITE || address !== null) {
+      return super.alloc(size, address, protection, allocationType);
+    }
+    const region = await this.mapSharedSection(size);
+    this.regions.set(region.targetView, region);
+    return region.targetView;
   }
 
   /**
@@ -362,6 +429,10 @@ export class NShm extends MiddlewareAccessor {
     size = 0,
     freeType?: number,
   ): Promise<boolean> {
+    if (this.arena.ownsAddress(address)) {
+      this.arena.free(address);
+      return true;
+    }
     const addr = Number(resolveAddress(address));
     const region = this.regions.get(addr);
     if (!region) {
@@ -378,11 +449,9 @@ export class NShm extends MiddlewareAccessor {
     size: number,
     offset = 0,
   ): Promise<Buffer> {
-    const hit = this.findRegion(address);
-    if (!hit) return super.read(address, size, offset);
-    return Buffer.from(
-      toArrayBuffer(hit.region.localView as any, hit.offset + offset, size),
-    );
+    const localView = this.findLocalView(address);
+    if (localView === null) return super.read(address, size, offset);
+    return Buffer.from(toArrayBuffer(localView as any, offset, size));
   }
 
   override async write(
@@ -390,14 +459,10 @@ export class NShm extends MiddlewareAccessor {
     data: Buffer | Uint8Array,
     offset = 0,
   ): Promise<number> {
-    const hit = this.findRegion(address);
-    if (!hit) return super.write(address, data, offset);
+    const localView = this.findLocalView(address);
+    if (localView === null) return super.write(address, data, offset);
     const dst = new Uint8Array(
-      toArrayBuffer(
-        hit.region.localView as any,
-        hit.offset + offset,
-        data.byteLength,
-      ),
+      toArrayBuffer(localView as any, offset, data.byteLength),
     );
     dst.set(data);
     return data.byteLength;
@@ -405,7 +470,21 @@ export class NShm extends MiddlewareAccessor {
 
   /** Returns the local mapped pointer for an NShm-allocated target address, if any. */
   getLocalView(address: AddressLike): number | null {
-    const hit = this.findRegion(address);
-    return hit ? hit.region.localView + hit.offset : null;
+    return this.findLocalView(address);
+  }
+
+  /** Releases local arena slab views/handles without touching the remote process. */
+  disposeLocalArena(): void {
+    for (const slab of this.arena.getSlabs()) {
+      if (slab.disposed) continue;
+      Kernel32Impl.UnmapViewOfFile(slab.localView);
+      Kernel32Impl.CloseHandle(slab.localMappingHandle);
+    }
+    this.arena.markDisposed();
+  }
+
+  override close(): void {
+    this.disposeLocalArena();
+    super.close();
   }
 }

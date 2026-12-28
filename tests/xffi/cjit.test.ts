@@ -2,7 +2,7 @@ import { expect, test, describe } from 'bun:test';
 import {
   cjitopen,
   cimport,
-  SyncStruct,
+  Struct,
   SyncNativePointer,
   CType,
 } from '../../packages/xffi/src/index.js';
@@ -62,7 +62,7 @@ describe('xffi > cjitopen', () => {
       free: { args: ['ptr'], returns: 'void' },
     });
     const heapPtr = libMalloc.symbols.malloc(1);
-    const myStruct = new SyncStruct({ val: 'u8' }, heapPtr as number);
+    const myStruct = new Struct({ val: 'u8' }, heapPtr as number);
     myStruct.val = 0x55;
     expect(lib.symbols.read_first_byte(myStruct)).toBe(0x55);
 
