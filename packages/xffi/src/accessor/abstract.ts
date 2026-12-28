@@ -1,6 +1,7 @@
 import { type AddressLike, NativeMemory } from '../pointer.js';
 import { currentProcessId, resolveAddress } from '../ffi.js';
-import { runOn } from '../runner-context.js';
+import { createBoundScope, runOn } from '../runner-context.js';
+import type { RunnerScope, RunOnOptions } from '../win/symbols.js';
 import type { AllocNearOptions, IMemoryAccessor } from '../iaccessor.js';
 import {
   MemoryFreeType,
@@ -232,11 +233,20 @@ export abstract class AbstractMemoryAccessor implements IMemoryAccessor {
   }
 
   /**
-   * Executes an asynchronous callback with this accessor bound as the ambient context.
-   * Any Win32 CFunction invoked inside `fn` automatically routes through this accessor,
-   * and `new MyStruct()` automatically allocates from `this.ensureStructArena()` if present.
+   * Returns a Win32 execution scope explicitly bound to this accessor
+   * (e.g. `const w = await memory.scope(); await w.VirtualAlloc(...); new w.RECT();`).
    */
-  public run<T>(fn: () => Promise<T> | T): Promise<T> {
-    return runOn(this, fn);
+  public scope(options: RunOnOptions = {}): Promise<RunnerScope> {
+    return createBoundScope(this, options);
+  }
+
+  /**
+   * Runs an async callback with a Win32 execution scope explicitly bound to this accessor.
+   */
+  public run<T>(
+    fn: (scope: RunnerScope) => Promise<T> | T,
+    options: RunOnOptions = {},
+  ): Promise<T> {
+    return runOn(this, fn, options);
   }
 }

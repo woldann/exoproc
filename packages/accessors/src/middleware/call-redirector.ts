@@ -9,7 +9,6 @@ import {
   computeNearAllocRange,
   DEFAULT_MACHINECODE_ALIGNMENT,
   freeRegionCandidate,
-  getActiveArena,
   isModuleLoadedInProcess,
   type IStructArena,
   Kernel32Impl,
@@ -406,7 +405,7 @@ export class MarshallingCallableAccessor extends MiddlewareAccessor {
       arena?: IStructArena;
       localView?: Uint8Array;
     }[] = [];
-    const activeArena = getActiveArena() ?? this.root.getStructArena?.();
+    const activeArena = this.root.getStructArena?.();
 
     try {
       const signatureArgs = func.args || [];

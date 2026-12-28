@@ -10,7 +10,6 @@ import {
   isInittableAccessor,
   isMiddlewareAccessor,
   MiddlewareAccessor,
-  runInCall,
 } from './base.js';
 
 type InitState =
@@ -67,15 +66,13 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
   }
 
   public async deinit(): Promise<void> {
-    return runInCall(async () => {
-      if (!this.isInitialized) return;
-      try {
-        await this.onDeinit();
-      } finally {
-        this.initState = INIT_STATE_IDLE;
-        await this.deinitNext();
-      }
-    });
+    if (!this.isInitialized) return;
+    try {
+      await this.onDeinit();
+    } finally {
+      this.initState = INIT_STATE_IDLE;
+      await this.deinitNext();
+    }
   }
 
   public override close(): void {
@@ -83,30 +80,28 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
   }
 
   public async init(): Promise<void> {
-    return runInCall(async () => {
-      if (this.initState.kind === 'done') return;
-      if (this.initState.kind === 'async') return this.initState.promise;
+    if (this.initState.kind === 'done') return;
+    if (this.initState.kind === 'async') return this.initState.promise;
 
-      let resolvePromise!: () => void;
-      let rejectPromise!: (err: any) => void;
-      const promise = new Promise<void>((resolve, reject) => {
-        resolvePromise = resolve;
-        rejectPromise = reject;
-      });
-      promise.catch(() => {});
-      this.initState = { kind: 'async', promise };
-
-      try {
-        await this.initNext();
-        await this.onInit();
-        this.initState = INIT_STATE_DONE;
-        resolvePromise();
-      } catch (err) {
-        this.initState = INIT_STATE_IDLE;
-        rejectPromise(err);
-        throw err;
-      }
+    let resolvePromise!: () => void;
+    let rejectPromise!: (err: any) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      resolvePromise = resolve;
+      rejectPromise = reject;
     });
+    promise.catch(() => {});
+    this.initState = { kind: 'async', promise };
+
+    try {
+      await this.initNext();
+      await this.onInit();
+      this.initState = INIT_STATE_DONE;
+      resolvePromise();
+    } catch (err) {
+      this.initState = INIT_STATE_IDLE;
+      rejectPromise(err);
+      throw err;
+    }
   }
 
   override async read(
@@ -114,12 +109,10 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     size: number,
     offset = 0,
   ): Promise<Buffer> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.readAfterInit(address, size, offset);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.readAfterInit(address, size, offset);
   }
 
   override async write(
@@ -127,12 +120,10 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     data: Buffer | Uint8Array,
     offset = 0,
   ): Promise<number> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.writeAfterInit(address, data, offset);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.writeAfterInit(address, data, offset);
   }
 
   override async alloc(
@@ -141,12 +132,10 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     protection?: any,
     allocationType?: any,
   ): Promise<AddressLike> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.allocAfterInit(size, address, protection, allocationType);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.allocAfterInit(size, address, protection, allocationType);
   }
 
   override async free(
@@ -154,12 +143,10 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     size = 0,
     freeType?: any,
   ): Promise<boolean> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.freeAfterInit(address, size, freeType);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.freeAfterInit(address, size, freeType);
   }
 
   override async protect(
@@ -167,39 +154,31 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     size: number,
     newProtect: any,
   ): Promise<number> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.protectAfterInit(address, size, newProtect);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.protectAfterInit(address, size, newProtect);
   }
 
   override async query(address: AddressLike): Promise<any> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.queryAfterInit(address);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.queryAfterInit(address);
   }
 
   override async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.callAfterInit(func, args);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.callAfterInit(func, args);
   }
 
   override async machineCode(machineCode: CMachineCode): Promise<number> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.machineCodeAfterInit(machineCode);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.machineCodeAfterInit(machineCode);
   }
 
   override async allocNear(
@@ -207,12 +186,10 @@ export abstract class InittableMiddlewareAccessor extends MiddlewareAccessor {
     size: number,
     options?: AllocNearOptions,
   ): Promise<AddressLike> {
-    return runInCall(async () => {
-      if (!this.isInitializing) {
-        await this.init();
-      }
-      return this.allocNearAfterInit(target, size, options);
-    });
+    if (!this.isInitializing) {
+      await this.init();
+    }
+    return this.allocNearAfterInit(target, size, options);
   }
 
   protected async readAfterInit(

@@ -9,10 +9,7 @@ import type { CMachineCode } from '../cmachinecode.js';
 import type { IStructArena } from '../struct/arena.js';
 import type { CCallResult } from '../types.js';
 import type { Pattern } from '../win/scanner.js';
-import { runInCall } from '../runner-context.js';
 import * as debug from '../debug-helper.js';
-
-export { runInCall };
 
 /**
  * Minimal surface `MiddlewareAccessor`/`InittableMiddlewareAccessor` (and

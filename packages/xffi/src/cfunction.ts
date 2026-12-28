@@ -6,7 +6,6 @@ import {
 import { type IPointer, NativePointer, type AddressLike } from './pointer.js';
 import { resolveAddress } from './ffi.js';
 import { mapToBunFFIType, type CTypeOrString, normalizeType } from './types.js';
-import { getActiveContext, executeInCall } from './runner-context.js';
 
 /**
  * Interface representing a native function definition.
@@ -70,7 +69,7 @@ function normalizePointerArgForType(
   return resolved;
 }
 
-async function callWithMarshalledStrings(
+export async function callWithMarshalledStrings(
   accessor: any,
   wrapper: CFunction,
   rawArgs: any[],
@@ -166,37 +165,6 @@ export function createCFunction(
       }
     }
 
-    const activeCtx = getActiveContext();
-    if (
-      activeCtx &&
-      !activeCtx.inCall &&
-      typeof (activeCtx.accessor as any).call === 'function'
-    ) {
-      const { accessor } = activeCtx;
-      const hasStringArgs =
-        cstringIndices.some((idx) => typeof argsList[idx] === 'string') ||
-        cwstringIndices.some((idx) => typeof argsList[idx] === 'string');
-
-      if (
-        hasStringArgs &&
-        typeof accessor.alloc === 'function' &&
-        typeof accessor.write === 'function'
-      ) {
-        return executeInCall(activeCtx, () =>
-          callWithMarshalledStrings(
-            accessor,
-            wrapper,
-            argsList,
-            cstringIndices,
-            cwstringIndices,
-          ),
-        );
-      }
-
-      return executeInCall(activeCtx, () =>
-        (accessor as any).call(wrapper, ...argsList),
-      );
-    }
     for (let i = 0; i < cstringIndices.length; i++) {
       const idx = cstringIndices[i];
       if (idx !== undefined && typeof argsList[idx] === 'string') {

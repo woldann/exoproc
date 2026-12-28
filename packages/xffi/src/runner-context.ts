@@ -1,6 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IMemoryAccessor } from './iaccessor.js';
-import type { IStructArena } from './struct/arena.js';
 import type { RunnerScope, RunOnOptions } from './win/symbols.js';
 
 type ScopeFactory = (
@@ -26,104 +24,61 @@ export function resolveScope(
   return scopeFactory(accessor, options);
 }
 
-export interface AccessorContext {
-  readonly accessor: IMemoryAccessor;
-  readonly arena?: IStructArena;
-  readonly inCall?: boolean;
-  readonly preferUnicode?: boolean;
+/**
+ * Creates a Win32 execution scope explicitly bound to `accessor` (and its
+ * `IStructArena`, initialized lazily via `ensureStructArena()`).
+ */
+export async function createBoundScope(
+  accessor: IMemoryAccessor,
+  options: RunOnOptions = {},
+): Promise<RunnerScope> {
+  await accessor.ensureStructArena?.();
+  return resolveScope(accessor, options);
 }
 
-let accessorStorage: AsyncLocalStorage<AccessorContext> | undefined;
+const tsTranspiler = new Bun.Transpiler({ loader: 'ts' });
 
-function getStorage(): AsyncLocalStorage<AccessorContext> {
-  if (!accessorStorage) {
-    accessorStorage = new AsyncLocalStorage<AccessorContext>();
+async function withOptionalTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs?: number,
+): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return promise;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`Execution timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return accessorStorage;
 }
 
 /**
- * Returns the currently active accessor for the ambient execution context,
- * or `undefined` if no ambient accessor scope is active.
+ * Runs a callback or script string with a scope explicitly bound to `accessor`.
+ * Zero `AsyncLocalStorage` -- every Win32 symbol, struct class, and memory
+ * helper on `scope` routes directly to `accessor`.
  */
-export function getActiveAccessor(): IMemoryAccessor | undefined {
-  return accessorStorage?.getStore()?.accessor;
-}
-
-/**
- * Returns the active AccessorContext if one is currently bound.
- */
-export function getActiveContext(): AccessorContext | undefined {
-  return accessorStorage?.getStore();
-}
-
-/**
- * Returns the active {@link IStructArena} bound by the current `run()` / `execute()`
- * scope (e.g. `NShmArena` when `sharedMemory: true`), or `undefined` if none is bound.
- */
-export function getActiveArena(): IStructArena | undefined {
-  return (
-    accessorStorage?.getStore()?.arena ??
-    getActiveAccessor()?.getStructArena?.()
+export async function runOn<T>(
+  accessor: IMemoryAccessor,
+  fnOrCode: string | ((scope: RunnerScope) => Promise<T> | T),
+  options: RunOnOptions = {},
+): Promise<T> {
+  if (typeof fnOrCode === 'string') {
+    return execute(accessor, fnOrCode, options);
+  }
+  const scope = await createBoundScope(accessor, options);
+  return withOptionalTimeout(
+    Promise.resolve().then(() => fnOrCode(scope)),
+    options.timeoutMs,
   );
 }
 
 /**
- * Runs an asynchronous callback or code snippet within the ambient context of the specified accessor.
- * Any Win32 CFunction invoked inside this scope without an explicit leading accessor
- * will automatically route its execution through `accessor.call(...)`.
- *
- * Scope variables and Win32 functions (e.g. `GetModuleHandle`, `MessageBox`, `VirtualAlloc`)
- * are passed as parameters into the callback, with dual A/W functions resolving to Unicode
- * (e.g. `MessageBox` -> `MessageBoxW`) by default.
- */
-export async function runOn<T>(
-  accessor: IMemoryAccessor,
-  fn: ((scope: RunnerScope) => Promise<T> | T) | string,
-  options: RunOnOptions = {},
-): Promise<T> {
-  if (typeof fn === 'string') {
-    return execute(accessor, fn, options);
-  }
-
-  const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
-  const arena = await accessor.ensureStructArena?.();
-  const ctx: AccessorContext = {
-    accessor,
-    arena,
-    inCall: false,
-    preferUnicode,
-  };
-  const scope = resolveScope(accessor, options);
-
-  if (options.timeoutMs && options.timeoutMs > 0) {
-    const taskPromise = getStorage().run(ctx, async () => fn(scope));
-    // Prevent an unhandledRejection crash if the task settles/fails after timeout wins.
-    taskPromise.catch(() => {});
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(new Error(`Execution timed out after ${options.timeoutMs}ms`)),
-        options.timeoutMs,
-      );
-    });
-    try {
-      return await Promise.race([taskPromise, timeoutPromise]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  return await getStorage().run(ctx, async () => {
-    return await fn(scope);
-  });
-}
-
-/**
- * Executes a code snippet or function within the ambient accessor context.
- * All Win32 API functions, libraries, memory, accessor references, and optional
- * print helpers are directly in scope as bare local variables.
+ * Executes a JavaScript/TypeScript snippet or callback with a full Win32
+ * execution scope bound directly to `accessor`.
  */
 export async function execute<T = unknown>(
   accessor: IMemoryAccessor,
@@ -134,7 +89,7 @@ export async function execute<T = unknown>(
     return runOn(accessor, codeOrFn, options);
   }
 
-  const scope = resolveScope(accessor, options);
+  const scope = await createBoundScope(accessor, options);
   let cleanCode = codeOrFn;
   const rawTrimmed = codeOrFn.trim();
 
@@ -168,61 +123,15 @@ export async function execute<T = unknown>(
     }
   }
 
-  // Transparently transpile TypeScript to JavaScript via Bun if available
-  if (typeof Bun !== 'undefined' && (Bun as any).Transpiler) {
-    try {
-      const transpiler = new (Bun as any).Transpiler({ loader: 'ts' });
-      cleanCode = transpiler.transformSync(cleanCode);
-    } catch {
-      // Fallback to untranspiled code
-    }
-  }
-
+  const wrapped = `async function __exoproc_exec__() {\n${cleanCode}\n}`;
+  const transpiled = tsTranspiler.transformSync(wrapped);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const argNames = Object.keys(scope);
   const argValues = Object.values(scope);
-  const fn = new AsyncFunction(...argNames, cleanCode);
+  const fn = new AsyncFunction(
+    ...argNames,
+    `${transpiled}\nreturn __exoproc_exec__();`,
+  );
 
-  return runOn(accessor, () => fn(...argValues), options);
-}
-
-/**
- * Runs a callback with `accessor` bound as the active async context without
- * rebuilding the full Win32 runner scope (ideal for hot hook callbacks whose
- * scope was compiled once at install time).
- */
-export function runWithAccessor<T>(
-  accessor: IMemoryAccessor,
-  fn: () => Promise<T> | T,
-  options: { preferUnicode?: boolean } = {},
-): Promise<T> | T {
-  const ctx: AccessorContext = {
-    accessor,
-    inCall: false,
-    preferUnicode: options.preferUnicode ?? true,
-  };
-  return getStorage().run(ctx, fn);
-}
-
-/**
- * Executes a function with `inCall: true` flag set in the active context.
- * Used internally by CFunction wrappers to avoid re-entrant loops when an accessor
- * internally invokes helper CFunctions.
- */
-export function executeInCall<T>(ctx: AccessorContext, fn: () => T): T {
-  const callCtx: AccessorContext = { ...ctx, inCall: true };
-  return getStorage().run(callCtx, fn);
-}
-
-/**
- * Runs `fn` with `inCall: true` if an ambient accessor context is active,
- * preventing internal helper `CFunction` calls (e.g. `malloc`, `VirtualAlloc`,
- * `VirtualQuery`) from being re-routed through the ambient accessor.
- */
-export function runInCall<T>(fn: () => T): T {
-  const ctx = getActiveContext();
-  if (ctx && !ctx.inCall) {
-    return executeInCall(ctx, fn);
-  }
-  return fn();
+  return withOptionalTimeout(fn(...argValues), options.timeoutMs);
 }

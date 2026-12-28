@@ -2,7 +2,6 @@ import { ptr as bunPtr, type Pointer, toArrayBuffer } from 'bun:ffi';
 import { type AddressLike, NativeMemory, NativePointer } from '../pointer.js';
 import type { StructSchema } from '../types.js';
 import { compileStruct, resolveAddress } from '../ffi.js';
-import { getActiveArena } from '../runner-context.js';
 import {
   type IStructArena,
   isStructAllocation,
@@ -105,8 +104,8 @@ function resolveBacking(
     };
   }
 
-  // 5. Default / initialValues object -> allocate from ambient arena (or localStructArena)
-  const arena = getActiveArena() ?? localStructArena;
+  // 5. Default / initialValues object -> allocate from localStructArena
+  const arena = localStructArena;
   const alloc = arena.alloc(safeLen);
   return {
     address: alloc.address,
@@ -190,7 +189,7 @@ export function getCompiledClass(schema: StructSchema) {
       const explicitArena = isStructArena(countOrArena)
         ? countOrArena
         : undefined;
-      const arena = explicitArena ?? getActiveArena() ?? localStructArena;
+      const arena = explicitArena ?? localStructArena;
       const count = explicitArena
         ? (countOrValues as number)
         : (countOrArena as number);

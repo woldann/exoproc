@@ -1,5 +1,4 @@
 import { MinHook, type MinHookInstance } from 'bun-minhook';
-import { AccessorLockedError } from 'exoproc-accessors';
 import {
   asDetourHookManager,
   asInterceptHookManager,
@@ -8,10 +7,8 @@ import {
 import type * as Native from 'bun-winapi';
 import {
   createCFunction,
-  getActiveContext,
   normalizeType,
   resolveScope,
-  runWithAccessor,
   type CTypeOrString,
   type HostAccessor,
   type IMemoryAccessor,
@@ -213,49 +210,6 @@ function getOrCreateInterceptRuntime(
   rt = { engine, manager, servePromise, hooksById };
   activeInterceptRuntimes.set(key, rt);
   return rt;
-}
-
-const HOOK_PROXY_METHODS = new Set([
-  'read',
-  'write',
-  'alloc',
-  'allocNear',
-  'free',
-  'protect',
-  'query',
-  'scan',
-  'call',
-  'machineCode',
-]);
-
-function createActiveHookAccessorProxy(pid: number): IMemoryAccessor {
-  const resolveActive = (): IMemoryAccessor => {
-    const acc = getActiveContext()?.accessor;
-    if (!acc) {
-      throw new AccessorLockedError(
-        `no active hook callback context for PID ${pid}`,
-      );
-    }
-    return acc;
-  };
-  return new Proxy({} as IMemoryAccessor, {
-    get(_target, prop) {
-      if (prop === 'processId') return pid;
-      // Only expose real accessor methods so `resolveScope()` probes (e.g.
-      // `isLocal`, `then`) never trigger a locked-context error.
-      if (typeof prop !== 'string' || !HOOK_PROXY_METHODS.has(prop)) {
-        return undefined;
-      }
-      return (...callArgs: unknown[]) => {
-        const acc = resolveActive() as unknown as Record<string, unknown>;
-        const fn = acc[prop];
-        if (typeof fn !== 'function') {
-          throw new Error(`Active hook accessor has no method "${prop}"`);
-        }
-        return (fn as (...a: unknown[]) => unknown).apply(acc, callArgs);
-      };
-    },
-  });
 }
 
 function makeRemoteFunctionStub(addr: bigint, label: string) {
@@ -504,9 +458,6 @@ export async function installHook(options: InstallHookOptions): Promise<{
   let handlerFn: ActiveJsHookRecord['handler'] | undefined;
   if (rawHandler) {
     const state: Record<string, unknown> = {};
-    const scope = resolveScope(createActiveHookAccessorProxy(pid), {
-      globals: { state },
-    });
     const reserved = new Set([
       'args',
       'tid',
@@ -515,13 +466,10 @@ export async function installHook(options: InstallHookOptions): Promise<{
       'callOriginal',
       'state',
     ]);
-    const scopeNames: string[] = [];
-    const scopeValues: unknown[] = [];
-    for (const [k, v] of Object.entries(scope)) {
-      if (reserved.has(k)) continue;
-      scopeNames.push(k);
-      scopeValues.push(v);
-    }
+    const templateScope = resolveScope(mem, { globals: { state } });
+    const scopeNames = Object.keys(templateScope).filter(
+      (k) => !reserved.has(k),
+    );
     const compiled = new AsyncFunction(
       'args',
       'tid',
@@ -532,18 +480,27 @@ export async function installHook(options: InstallHookOptions): Promise<{
       ...scopeNames,
       rawHandler,
     );
-    handlerFn = async (ctx) =>
-      await runWithAccessor(ctx.memory as HostAccessor, () =>
-        compiled(
-          ctx.args,
-          ctx.tid,
-          ctx.hookId,
-          ctx.memory,
-          ctx.callOriginal,
-          state,
-          ...scopeValues,
-        ),
+    const perAccessorValues = new WeakMap<object, unknown[]>();
+    handlerFn = async (ctx) => {
+      const memKey = ctx.memory as object;
+      let scopeValues = perAccessorValues.get(memKey);
+      if (!scopeValues) {
+        const boundScope = resolveScope(memKey as IMemoryAccessor, {
+          globals: { state },
+        }) as Record<string, unknown>;
+        scopeValues = scopeNames.map((name) => boundScope[name]);
+        perAccessorValues.set(memKey, scopeValues);
+      }
+      return await compiled(
+        ctx.args,
+        ctx.tid,
+        ctx.hookId,
+        ctx.memory,
+        ctx.callOriginal,
+        state,
+        ...scopeValues,
       );
+    };
   }
   const targetFn = createCFunction(
     target,

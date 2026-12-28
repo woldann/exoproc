@@ -101,16 +101,35 @@ describe('xffi runner and ambient Win32 symbols', () => {
 
     // Default: Unicode
     await runOn(acc, async (scope) => {
-      assert.equal(scope.MessageBox, win32Symbols.MessageBoxW);
-      assert.equal(scope.GetModuleHandle, win32Symbols.GetModuleHandleW);
+      assert.equal(scope.MessageBox.address, win32Symbols.MessageBoxW.address);
+      assert.equal(scope.MessageBox.name, win32Symbols.MessageBoxW.name);
+      assert.equal(
+        scope.GetModuleHandle.address,
+        win32Symbols.GetModuleHandleW.address,
+      );
+      assert.equal(
+        scope.GetModuleHandle.name,
+        win32Symbols.GetModuleHandleW.name,
+      );
     });
 
     // ANSI mode
     await runOn(
       acc,
       async (scope) => {
-        assert.equal(scope.MessageBox, win32Symbols.MessageBoxA);
-        assert.equal(scope.GetModuleHandle, win32Symbols.GetModuleHandleA);
+        assert.equal(
+          scope.MessageBox.address,
+          win32Symbols.MessageBoxA.address,
+        );
+        assert.equal(scope.MessageBox.name, win32Symbols.MessageBoxA.name);
+        assert.equal(
+          scope.GetModuleHandle.address,
+          win32Symbols.GetModuleHandleA.address,
+        );
+        assert.equal(
+          scope.GetModuleHandle.name,
+          win32Symbols.GetModuleHandleA.name,
+        );
       },
       { preferUnicode: false },
     );
@@ -129,11 +148,11 @@ describe('xffi runner and ambient Win32 symbols', () => {
     assert.equal(calls[0]?.args[1], 0x1000);
   });
 
-  it('resolves functions via Win32 proxy dynamically', async () => {
+  it('resolves functions via Win32 proxy dynamically on bound scope', async () => {
     const { acc, calls } = createMockAccessor();
 
-    await runOn(acc, async () => {
-      const res = await Win32.VirtualAlloc(0, 0x1000, 0x3000, 0x40);
+    await runOn(acc, async (scope) => {
+      const res = await scope.Win32.VirtualAlloc(0, 0x1000, 0x3000, 0x40);
       assert.equal(res, 0x1234n);
     });
 

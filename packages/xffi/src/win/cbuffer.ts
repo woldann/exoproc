@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { getActiveContext } from '../runner-context.js';
 import { resolveAddress } from '../ffi.js';
 
 // Global declaration for Buffer augmentation
@@ -295,10 +294,7 @@ export function createStringBufferFactory(
 
 export const WCHAR = createStringBufferFactory(true);
 export const CHAR = createStringBufferFactory(false);
-export const STRING = createStringBufferFactory(() => {
-  const ctx = getActiveContext();
-  return ctx?.preferUnicode ?? true;
-});
+export const STRING = createStringBufferFactory(true);
 export const StringBuffer = STRING;
 
 export interface ScalarTypeHelper<T = number | bigint> {

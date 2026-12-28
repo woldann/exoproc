@@ -299,34 +299,32 @@ describe('createAccessorOptions', () => {
 });
 
 describe('createAccessor + StructArena (level 2 / sharedMemory: true)', () => {
-  test('new Struct() inside memory.run() uses NShmArena with zero remote syscalls and target-valid addresses', async () => {
+  test('new scope.struct() via memory.scope() uses NShmArena with zero remote syscalls and target-valid addresses', async () => {
     const proc = getGlobalDummyProcess();
     const raw = new RemoteMemoryAccessor(proc.pid);
     const memory = await createAccessor(proc.pid, createAccessorOptions(2));
     expect(memory).toBeInstanceOf(IndirectNThreadHostAccessor);
 
-    const Player = struct({ health: 'i32', mana: 'i32' });
-
     try {
-      let playerAddr = 0;
-      const player = await memory.run(() => {
-        const p = new Player();
-        expect(memory.getStructArena?.()?.ownsAddress?.(p.address)).toBe(true);
+      const w = await memory.scope();
+      const Player = w.struct({ health: 'i32', mana: 'i32' });
+      const player = new Player();
+      expect(memory.getStructArena?.()?.ownsAddress?.(player.address)).toBe(
+        true,
+      );
 
-        p.health = 100;
-        p.mana = 50;
-        expect(p.health).toBe(100);
-        expect(p.mana).toBe(50);
+      player.health = 100;
+      player.mana = 50;
+      expect(player.health).toBe(100);
+      expect(player.mana).toBe(50);
 
-        p.health -= 35;
-        expect(p.health).toBe(65);
-        expect(p.toJSON()).toEqual({ health: 65, mana: 50 });
+      player.health -= 35;
+      expect(player.health).toBe(65);
+      expect(player.toJSON()).toEqual({ health: 65, mana: 50 });
 
-        playerAddr = p.address;
-        return p;
-      });
+      const playerAddr = player.address;
 
-      // Verify cross-process from outside memory.run(): player.address is the
+      // Verify cross-process from outside the scope: player.address is the
       // target process's REAL virtual address!
       expect((await raw.read(playerAddr, 4)).readInt32LE(0)).toBe(65);
       expect((await raw.read(playerAddr, 4, 4)).readInt32LE(0)).toBe(50);
@@ -335,14 +333,12 @@ describe('createAccessor + StructArena (level 2 / sharedMemory: true)', () => {
       player.dispose();
       expect(() => player.health).toThrow('freed or revoked');
 
-      // Next allocation inside memory.run() immediately reuses the freed slot.
-      await memory.run(() => {
-        const reused = new Player();
-        expect(reused.toNumber()).toBe(playerAddr);
-        expect(reused.health).toBe(0);
-        expect(reused.mana).toBe(0);
-        reused.dispose();
-      });
+      // Next allocation via the bound scope immediately reuses the freed slot.
+      const reused = new Player();
+      expect(reused.toNumber()).toBe(playerAddr);
+      expect(reused.health).toBe(0);
+      expect(reused.mana).toBe(0);
+      reused.dispose();
     } finally {
       raw.close();
       await memory.deinit();

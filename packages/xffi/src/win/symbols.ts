@@ -30,13 +30,11 @@ import { cimport } from '../cimport.js';
 import { cjitopen } from '../cjit.js';
 import { ccallback } from '../ccallback.js';
 import { cmachinecode, createMachineCode } from '../cmachinecode.js';
-import type { CFunction } from '../cfunction.js';
-import type { IMemoryAccessor } from '../iaccessor.js';
-import {
-  getActiveArena,
-  getActiveContext,
-  registerScopeFactory,
-} from '../runner-context.js';
+import { callWithMarshalledStrings, type CFunction } from '../cfunction.js';
+import { normalizeType } from '../types.js';
+import type { ICallableMemoryAccessor, IMemoryAccessor } from '../iaccessor.js';
+import { isStructArena } from '../struct/arena.js';
+import { registerScopeFactory } from '../runner-context.js';
 import {
   WCHAR,
   CHAR,
@@ -153,13 +151,14 @@ export function hasWin32Symbol(name: string): boolean {
 export function createUnicodeDispatchFunction(
   baseName: string,
   explicitPair?: DualFunctionPair,
+  preferUnicode = true,
 ): CFunction {
   const pair = explicitPair ?? dualFunctions.get(baseName) ?? {};
+  const resolveTarget = () =>
+    preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
 
   const dispatch = function (...args: any[]) {
-    const ctx = getActiveContext();
-    const preferUnicode = ctx?.preferUnicode ?? true;
-    const target = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
+    const target = resolveTarget();
     if (!target) {
       throw new Error(
         `Win32 symbol '${baseName}' is not available in either ANSI or Unicode variant`,
@@ -169,47 +168,14 @@ export function createUnicodeDispatchFunction(
   };
 
   Object.setPrototypeOf(dispatch, NativePointer.prototype);
-
-  Object.defineProperty(dispatch, 'address', {
-    get() {
-      const ctx = getActiveContext();
-      const preferUnicode = ctx?.preferUnicode ?? true;
-      const target = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
-      return (target as any)?.address;
-    },
-    configurable: true,
-  });
-
-  Object.defineProperty(dispatch, 'ptr', {
-    get() {
-      const ctx = getActiveContext();
-      const preferUnicode = ctx?.preferUnicode ?? true;
-      const target = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
-      return (target as any)?.ptr;
-    },
-    configurable: true,
-  });
-
-  Object.defineProperty(dispatch, 'args', {
-    get() {
-      const ctx = getActiveContext();
-      const preferUnicode = ctx?.preferUnicode ?? true;
-      const target = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
-      return target?.args ?? [];
-    },
-    configurable: true,
-  });
-
-  Object.defineProperty(dispatch, 'returns', {
-    get() {
-      const ctx = getActiveContext();
-      const preferUnicode = ctx?.preferUnicode ?? true;
-      const target = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
-      return target?.returns ?? 'void';
-    },
-    configurable: true,
-  });
-
+  for (const prop of ['address', 'ptr', 'args', 'returns'] as const) {
+    Object.defineProperty(dispatch, prop, {
+      get: () =>
+        (resolveTarget() as any)?.[prop] ??
+        (prop === 'args' ? [] : prop === 'returns' ? 'void' : undefined),
+      configurable: true,
+    });
+  }
   Object.defineProperty(dispatch, 'name', {
     value: baseName,
     configurable: true,
@@ -219,9 +185,9 @@ export function createUnicodeDispatchFunction(
 }
 
 /**
- * Global dynamic Win32 namespace.
- * Accessing any Win32 function name on this object (e.g. `Win32.GetModuleHandle` or `Win32.MessageBox`)
- * automatically resolves to the proper Unicode/ANSI variant and executes on the active accessor.
+ * Global Win32 namespace (raw native symbols, Unicode preferred).
+ * Inside `memory.scope()` / `execute()` / `runOn()`, `scope.Win32` returns a
+ * proxy whose calls are explicitly bound to that scope's accessor.
  */
 export const Win32: Record<string, any> = new Proxy(win32Symbols, {
   get(target, prop, receiver) {
@@ -231,9 +197,7 @@ export const Win32: Record<string, any> = new Proxy(win32Symbols, {
     if (prop in WIN32_LIBRARIES) {
       return WIN32_LIBRARIES[prop as Win32LibraryName];
     }
-    const ctx = getActiveContext();
-    const preferUnicode = ctx?.preferUnicode ?? true;
-    const sym = resolveWin32Symbol(prop, preferUnicode);
+    const sym = resolveWin32Symbol(prop, true);
     if (sym) return sym;
     return Reflect.get(target, prop, receiver);
   },
@@ -517,12 +481,190 @@ export const C_TYPE_HELPERS: Record<string, any> = {
  * C type helpers (`HWND`, `LPARAM`, `WPARAM`, `DWORD`, `TEXT`, `L`), bound Win32 API symbols,
  * memory accessor helpers, print helpers, and optional user-defined globals.
  */
+function isCFunction(value: unknown): value is CFunction {
+  return (
+    typeof value === 'function' &&
+    'address' in value &&
+    'returns' in value &&
+    'args' in value
+  );
+}
+
+/**
+ * Wraps a `CFunction` so every invocation explicitly routes through `accessor.call(...)`
+ * (with string marshalling when needed). Raw `fn` metadata stays accessible on the wrapper.
+ */
+function bindCFunction(fn: CFunction, accessor: IMemoryAccessor): CFunction {
+  const callable = accessor as Partial<ICallableMemoryAccessor>;
+  if (typeof callable.call !== 'function') return fn;
+
+  const sigArgs = fn.args ?? [];
+  const cstringIndices: number[] = [];
+  const cwstringIndices: number[] = [];
+  for (let i = 0; i < sigArgs.length; i++) {
+    const norm = normalizeType(sigArgs[i] as any);
+    if (norm === 'cstring') cstringIndices.push(i);
+    else if (norm === 'cwstring') cwstringIndices.push(i);
+  }
+
+  const bound = function (...argsList: any[]) {
+    const hasStringArgs =
+      cstringIndices.some((idx) => typeof argsList[idx] === 'string') ||
+      cwstringIndices.some((idx) => typeof argsList[idx] === 'string');
+    if (
+      hasStringArgs &&
+      typeof accessor.alloc === 'function' &&
+      typeof accessor.write === 'function'
+    ) {
+      return callWithMarshalledStrings(
+        accessor as ICallableMemoryAccessor,
+        fn,
+        argsList,
+        cstringIndices,
+        cwstringIndices,
+      );
+    }
+    return callable.call!(fn, ...argsList);
+  };
+
+  Object.setPrototypeOf(bound, NativePointer.prototype);
+  for (const prop of ['address', 'ptr', 'args', 'returns', 'name'] as const) {
+    Object.defineProperty(bound, prop, {
+      get: () => (fn as any)[prop],
+      configurable: true,
+    });
+  }
+  return bound as unknown as CFunction;
+}
+
+function isPlainInitArg(sourceOrValues: unknown): boolean {
+  return (
+    sourceOrValues === undefined ||
+    (sourceOrValues !== null &&
+      typeof sourceOrValues === 'object' &&
+      !ArrayBuffer.isView(sourceOrValues) &&
+      !(sourceOrValues instanceof Buffer) &&
+      !isStructArena(sourceOrValues) &&
+      !('view' in sourceOrValues && 'address' in sourceOrValues) &&
+      !(
+        'address' in sourceOrValues &&
+        (typeof (sourceOrValues as any).address === 'number' ||
+          typeof (sourceOrValues as any).address === 'bigint')
+      ))
+  );
+}
+
+/**
+ * Wraps a compiled `Struct` class so `new Cls(initialValues)`, `Cls.alloc(...)`,
+ * and `Cls.allocArray(...)` allocate from `getArena()` instead of a hidden global context.
+ */
+function bindStructToArena<T extends new (...args: any[]) => any>(
+  Base: T,
+  getArena: () => any,
+): T {
+  const Bound = function (
+    this: any,
+    sourceOrValues?: unknown,
+    values?: unknown,
+  ) {
+    return isPlainInitArg(sourceOrValues)
+      ? new Base(getArena(), sourceOrValues)
+      : new Base(sourceOrValues, values);
+  } as unknown as T;
+
+  Object.setPrototypeOf(Bound, Base);
+  Bound.prototype = Base.prototype;
+  (Bound as any).alloc = (arenaOrValues?: unknown, values?: unknown) =>
+    isStructArena(arenaOrValues)
+      ? Base.prototype.constructor.alloc(arenaOrValues, values)
+      : (Base as any).alloc(getArena(), arenaOrValues);
+  (Bound as any).allocArray = (
+    countOrArena: any,
+    countOrValues?: any,
+    maybeValues?: any,
+  ) =>
+    isStructArena(countOrArena)
+      ? (Base as any).allocArray(countOrArena, countOrValues, maybeValues)
+      : (Base as any).allocArray(getArena(), countOrArena, countOrValues);
+  return Bound;
+}
+
+/**
+ * Creates an execution scope object containing all Win32 `#define` constants,
+ * arena-bound structs (`RECT`, `MSG`, `POINT`, `WNDCLASSEXW`, etc.), macros (`RGB`, `LOWORD`, `HIWORD`, `MAKELPARAM`),
+ * C type helpers (`HWND`, `LPARAM`, `WPARAM`, `DWORD`, `TEXT`, `L`), accessor-bound Win32 API symbols,
+ * memory accessor helpers, print helpers, and optional user-defined globals.
+ */
 export function createScope(
   accessor: IMemoryAccessor,
   options: RunOnOptions = {},
 ): RunnerScope {
   const preferUnicode = options.preferUnicode ?? options.unicode ?? true;
   const userGlobals = (options.globals || {}) as Record<string, any>;
+  const getArena = () => accessor.getStructArena?.() ?? localStructArena;
+
+  const boundFnCache = new WeakMap<CFunction, CFunction>();
+  const getBoundFn = (fn: CFunction): CFunction => {
+    let cached = boundFnCache.get(fn);
+    if (!cached) {
+      cached = bindCFunction(fn, accessor);
+      boundFnCache.set(fn, cached);
+    }
+    return cached;
+  };
+
+  const boundStructCache = new WeakMap<object, any>();
+  const getBoundStruct = (cls: any): any => {
+    let cached = boundStructCache.get(cls);
+    if (!cached) {
+      cached = bindStructToArena(cls, getArena);
+      boundStructCache.set(cls, cached);
+    }
+    return cached;
+  };
+
+  const bindLibrary = (lib: Record<string, any>) =>
+    new Proxy(lib, {
+      get(target, prop, receiver) {
+        const val = Reflect.get(target, prop, receiver);
+        return isCFunction(val) ? getBoundFn(val) : val;
+      },
+    });
+
+  const boundLibraries: Record<string, any> = {};
+  for (const [libName, lib] of Object.entries(WIN32_LIBRARIES)) {
+    boundLibraries[libName] = bindLibrary(lib);
+  }
+
+  const boundWin32 = new Proxy(win32Symbols, {
+    get(target, prop, receiver) {
+      if (typeof prop !== 'string') {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (prop in boundLibraries) {
+        return boundLibraries[prop];
+      }
+      const sym = resolveWin32Symbol(prop, preferUnicode);
+      if (sym) return getBoundFn(sym);
+      const val = Reflect.get(target, prop, receiver);
+      return isCFunction(val) ? getBoundFn(val) : val;
+    },
+    has(target, prop) {
+      if (typeof prop !== 'string') return Reflect.has(target, prop);
+      return prop in boundLibraries || hasWin32Symbol(prop);
+    },
+  });
+
+  const boundStructHelper = (schema: any) => getBoundStruct(struct(schema));
+  const boundUnionHelper = (schema: any) => getBoundStruct(union(schema));
+  const boundStructFactory = new Proxy(Struct, {
+    construct(target, args) {
+      const [schema, sourceOrValues, values] = args;
+      return isPlainInitArg(sourceOrValues)
+        ? new (target as any)(schema, getArena(), sourceOrValues)
+        : new (target as any)(schema, sourceOrValues, values);
+    },
+  });
 
   // Formatted print function
   const printFn =
@@ -542,8 +684,13 @@ export function createScope(
   const baseScope: Record<string, any> = {
     // 1. All Win32 #define constants, groups, and C macros (WM_SETTEXT, VK_RETURN, MEM_COMMIT, RGB, LOWORD, HIWORD, MAKELPARAM, etc.)
     ...ALL_WIN32_DEFINES,
-    // 2. All Win32 Struct classes (both C-style UPPERCASE like RECT, POINT, MSG, WNDCLASSEXW and PascalCase like Rect, Point, Msg)
-    ...ALL_WIN32_STRUCTS,
+    // 2. All Win32 Struct classes (arena-bound for this accessor)
+    ...Object.fromEntries(
+      Object.entries(ALL_WIN32_STRUCTS).map(([k, v]) => [
+        k,
+        v && typeof v === 'function' ? getBoundStruct(v) : v,
+      ]),
+    ),
     // 3. C type-cast & string helpers (HWND, HANDLE, DWORD, LPARAM, WPARAM, TEXT, L, utf16, utf8)
     ...C_TYPE_HELPERS,
     // 4. Core xffi primitives for defining custom structs, JIT C code, callbacks, pointers
@@ -553,15 +700,13 @@ export function createScope(
     alignmentof,
     compileStruct,
     resolveAddress,
-    struct,
-    union,
-    Struct,
+    struct: boundStructHelper,
+    union: boundUnionHelper,
+    Struct: boundStructFactory,
     LocalStructArena,
     localStructArena,
     get arena() {
-      return (
-        getActiveArena() ?? accessor.getStructArena?.() ?? localStructArena
-      );
+      return getArena();
     },
     NativePointer,
     NativeMemory,
@@ -616,9 +761,9 @@ export function createScope(
       return accessor.write(address as any, buf);
     },
     sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
-    // 6. Win32 libraries & namespace
-    ...WIN32_LIBRARIES,
-    Win32,
+    // 6. Accessor-bound Win32 libraries & namespace
+    ...boundLibraries,
+    Win32: boundWin32,
     print: printFn,
     console: {
       log: printFn,
@@ -629,10 +774,10 @@ export function createScope(
     call: (fn: any, ...args: any[]) => accAny.call?.(fn, ...args),
   };
 
-  // 7. Populate baseScope with flat win32 symbols
+  // 7. Populate baseScope with bound flat win32 symbols
   for (const [name, sym] of Object.entries(win32Symbols)) {
     if (!(name in baseScope)) {
-      baseScope[name] = sym;
+      baseScope[name] = isCFunction(sym) ? getBoundFn(sym) : sym;
     }
   }
 
@@ -640,7 +785,7 @@ export function createScope(
   for (const [baseName, pair] of dualFunctions.entries()) {
     const resolved = preferUnicode ? (pair.w ?? pair.a) : (pair.a ?? pair.w);
     if (resolved) {
-      baseScope[baseName] = resolved;
+      baseScope[baseName] = getBoundFn(resolved);
     }
   }
 
@@ -658,15 +803,16 @@ export function createScope(
       }
       const sym = resolveWin32Symbol(prop, preferUnicode);
       if (sym) {
-        return sym;
+        return getBoundFn(sym);
       }
       if (prop in ALL_WIN32_DEFINES) {
         return ALL_WIN32_DEFINES[prop];
       }
       if (prop in ALL_WIN32_STRUCTS) {
-        return ALL_WIN32_STRUCTS[prop];
+        const cls = ALL_WIN32_STRUCTS[prop];
+        return cls && typeof cls === 'function' ? getBoundStruct(cls) : cls;
       }
-      if (typeof globalThis !== 'undefined' && prop in globalThis) {
+      if (prop in globalThis) {
         return (globalThis as any)[prop];
       }
       return Reflect.get(target, prop, receiver);
@@ -677,8 +823,7 @@ export function createScope(
       if (hasWin32Symbol(prop)) return true;
       if (prop in ALL_WIN32_DEFINES) return true;
       if (prop in ALL_WIN32_STRUCTS) return true;
-      if (typeof globalThis !== 'undefined' && prop in globalThis) return true;
-      return false;
+      return prop in globalThis;
     },
   }) as RunnerScope;
 }
