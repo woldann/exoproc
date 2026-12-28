@@ -22,6 +22,7 @@ import {
 } from '../win/defines.js';
 import { MemoryBasicInformation } from '../win/structs.js';
 import { Pattern } from '../win/scanner.js';
+import { runInCall } from '../runner-context.js';
 import { AbstractMemoryAccessor } from './abstract.js';
 
 /**
@@ -77,23 +78,25 @@ export class LocalMemoryAccessor
     allocationType: MemoryState = (MemoryState.COMMIT |
       MemoryState.RESERVE) as MemoryState,
   ): Promise<number> {
-    const isExecutable = !!(protection & 0xf0);
-    if (isExecutable || address !== null) {
-      const ptr = Kernel32Impl.VirtualAlloc(
-        address ? resolveAddress(address) : 0,
-        size,
-        allocationType,
-        protection,
-      );
-      if (!ptr || Number(ptr) === 0) {
-        throw new Error(`VirtualAlloc failed for size ${size}`);
+    return runInCall(() => {
+      const isExecutable = !!(protection & 0xf0);
+      if (isExecutable || address !== null) {
+        const ptr = Kernel32Impl.VirtualAlloc(
+          address ? resolveAddress(address) : 0,
+          size,
+          allocationType,
+          protection,
+        );
+        if (!ptr || Number(ptr) === 0) {
+          throw new Error(`VirtualAlloc failed for size ${size}`);
+        }
+        this.virtualAllocated.add(Number(ptr));
+        return Number(ptr);
       }
-      this.virtualAllocated.add(Number(ptr));
+      const ptr = CrtImpl.malloc(size);
+      if (!ptr) throw new Error(`malloc failed for size ${size}`);
       return Number(ptr);
-    }
-    const ptr = CrtImpl.malloc(size);
-    if (!ptr) throw new Error(`malloc failed for size ${size}`);
-    return Number(ptr);
+    });
   }
 
   override async free(
@@ -101,13 +104,15 @@ export class LocalMemoryAccessor
     _size = 0,
     _freeType: MemoryFreeType = MemoryFreeType.RELEASE,
   ): Promise<boolean> {
-    const addrNum = resolveAddress(address);
-    if (this.virtualAllocated.has(addrNum)) {
-      this.virtualAllocated.delete(addrNum);
-      return !!Kernel32Impl.VirtualFree(addrNum, 0, MemoryFreeType.RELEASE);
-    }
-    CrtImpl.free(addrNum);
-    return true;
+    return runInCall(() => {
+      const addrNum = resolveAddress(address);
+      if (this.virtualAllocated.has(addrNum)) {
+        this.virtualAllocated.delete(addrNum);
+        return !!Kernel32Impl.VirtualFree(addrNum, 0, MemoryFreeType.RELEASE);
+      }
+      CrtImpl.free(addrNum);
+      return true;
+    });
   }
 
   override async protect(
@@ -115,30 +120,34 @@ export class LocalMemoryAccessor
     size: number,
     newProtect: MemoryProtection,
   ): Promise<MemoryProtection> {
-    const oldProtect = Buffer.alloc(4);
-    const success = Kernel32Impl.VirtualProtect(
-      resolveAddress(address),
-      size,
-      newProtect,
-      oldProtect,
-    );
-    if (!success) return MemoryProtection.NOACCESS;
-    return oldProtect.readUInt32LE(0) as MemoryProtection;
+    return runInCall(() => {
+      const oldProtect = Buffer.alloc(4);
+      const success = Kernel32Impl.VirtualProtect(
+        resolveAddress(address),
+        size,
+        newProtect,
+        oldProtect,
+      );
+      if (!success) return MemoryProtection.NOACCESS;
+      return oldProtect.readUInt32LE(0) as MemoryProtection;
+    });
   }
 
   override async query(address: AddressLike): Promise<MemoryBasicInformation> {
-    const info = new MemoryBasicInformation();
-    const result = Kernel32Impl.VirtualQuery(
-      resolveAddress(address),
-      info,
-      info.size,
-    );
-    if (!result) {
-      throw new Error(
-        `VirtualQuery failed for address ${resolveAddress(address)}`,
+    return runInCall(() => {
+      const info = new MemoryBasicInformation();
+      const result = Kernel32Impl.VirtualQuery(
+        resolveAddress(address),
+        info,
+        info.size,
       );
-    }
-    return info;
+      if (!result) {
+        throw new Error(
+          `VirtualQuery failed for address ${resolveAddress(address)}`,
+        );
+      }
+      return info;
+    });
   }
 
   override async machineCode(machineCode: CMachineCode): Promise<number> {
@@ -146,10 +155,12 @@ export class LocalMemoryAccessor
   }
 
   async call(func: CFunction, ...args: any[]): Promise<CCallResult> {
-    if (func && (func as any).localMachineCode) {
-      return (func as any).localMachineCode(...args);
-    }
-    return func(...args);
+    return runInCall(() => {
+      if (func && (func as any).localMachineCode) {
+        return (func as any).localMachineCode(...args);
+      }
+      return func(...args);
+    });
   }
 
   override async *scan(

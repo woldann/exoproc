@@ -5,25 +5,10 @@ import { CType, normalizeType, type CCallResult } from './types.js';
 import { type ICallableMemoryAccessor } from './iaccessor.js';
 import {
   AbstractMemoryAccessor,
-  concreteLocalMemoryAccessor,
-  LocalMemoryAccessor,
   RemoteMemoryAccessor,
 } from './accessor/index.js';
 import { Kernel32Impl } from './win/kernel32.js';
 import { waitAsync, type WaitOutcome } from './waiter.js';
-
-/**
- * Thrown by `RemoteCallableMemoryAccessor.call()` when the remote thread
- * doesn't signal `'signaled'` before reading `GetExitCodeThread`.
- */
-export class RemoteCallTimeoutError extends Error {
-  constructor(public readonly outcome: 'timeout' | 'error') {
-    super(
-      `Remote thread call did not complete (waitAsync outcome: ${outcome})`,
-    );
-    this.name = 'RemoteCallTimeoutError';
-  }
-}
 
 export abstract class AbstractCallableMemoryAccessor
   extends AbstractMemoryAccessor
@@ -31,13 +16,6 @@ export abstract class AbstractCallableMemoryAccessor
 {
   abstract call(func: CFunction, ...args: any[]): Promise<CCallResult>;
 }
-
-/**
- * `LocalMemoryAccessor` now implements `ICallableMemoryAccessor` directly.
- * Kept as clean aliases for existing imports.
- */
-export const LocalCallableMemoryAccessor = LocalMemoryAccessor;
-export const localCallableMemoryAccessor = concreteLocalMemoryAccessor;
 
 /**
  * `RemoteMemoryAccessor` extended with `call()` via `CreateRemoteThread` + `waitAsync`.
@@ -115,7 +93,9 @@ export class RemoteCallableMemoryAccessor
         this.waitTimeout,
       );
       if (outcome !== 'signaled') {
-        throw new RemoteCallTimeoutError(outcome);
+        throw new Error(
+          `Remote thread call did not complete (waitAsync outcome: ${outcome})`,
+        );
       }
       const exitCode = Buffer.alloc(4);
       if (!this.kernel32.GetExitCodeThread(thread, exitCode)) {
@@ -142,6 +122,3 @@ export class RemoteCallableMemoryAccessor
     }
   }
 }
-
-// Backwards-compatible alias
-export const RemoteProcessMemoryAccessor = RemoteCallableMemoryAccessor;

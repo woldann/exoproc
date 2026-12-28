@@ -1,6 +1,6 @@
 import { expect, test, describe } from 'bun:test';
 import {
-  localCallableMemoryAccessor,
+  localMemoryAccessor,
   type ICallableMemoryAccessor,
   type CFunction,
   type CCallResult,
@@ -15,36 +15,33 @@ describe('accessors > MemsetWriteAccessor', () => {
   test('should decompose and optimize write operations using memset runs', async () => {
     const calls: { address: number; value: number; count: number }[] = [];
 
-    // Create a spy accessor wrapping localCallableMemoryAccessor
-    const spyBackend = new Proxy<ICallableMemoryAccessor>(
-      localCallableMemoryAccessor,
-      {
-        get(target, prop, receiver) {
-          if (prop === 'call') {
-            return async (
-              func: CFunction,
-              ...args: any[]
-            ): Promise<CCallResult> => {
-              // Record only the memset calls (3 arguments: targetAddr, runValue, runCount)
-              if (
-                args.length === 3 &&
-                typeof args[1] === 'number' &&
-                typeof args[2] === 'number'
-              ) {
-                calls.push({
-                  address: Number(args[0]),
-                  value: Number(args[1]),
-                  count: Number(args[2]),
-                });
-              }
-              return target.call(func, ...args);
-            };
-          }
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
+    // Create a spy accessor wrapping localMemoryAccessor
+    const spyBackend = new Proxy<ICallableMemoryAccessor>(localMemoryAccessor, {
+      get(target, prop, receiver) {
+        if (prop === 'call') {
+          return async (
+            func: CFunction,
+            ...args: any[]
+          ): Promise<CCallResult> => {
+            // Record only the memset calls (3 arguments: targetAddr, runValue, runCount)
+            if (
+              args.length === 3 &&
+              typeof args[1] === 'number' &&
+              typeof args[2] === 'number'
+            ) {
+              calls.push({
+                address: Number(args[0]),
+                value: Number(args[1]),
+                count: Number(args[2]),
+              });
+            }
+            return target.call(func, ...args);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
       },
-    );
+    });
 
     const host = new HostAccessor(spyBackend);
     const accessor = new MemsetWriteAccessor(spyBackend, host);

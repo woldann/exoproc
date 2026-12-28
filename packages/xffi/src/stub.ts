@@ -118,7 +118,7 @@ async function collectStubsFromRange(
  *
  * Scanning starts eagerly in the background. `getStub()` is synchronous and
  * picks randomly from the discovered pool — await `whenReady()` before calling
- * it if you cannot tolerate a `StubNotReadyError`.
+ * it if you want to avoid throwing before scanning completes.
  */
 export interface StubDescriptor {
   /** True once the initial background scan has completed. */
@@ -126,8 +126,7 @@ export interface StubDescriptor {
 
   /**
    * Synchronously returns a `Stub` chosen at random from the pool.
-   * @throws {StubNotReadyError} if scanning hasn't finished yet.
-   * @throws {NoStubFoundError} if scanning finished but found nothing.
+   * Throws if scanning hasn't finished yet or found nothing.
    */
   getStub(): Stub;
 
@@ -136,27 +135,6 @@ export interface StubDescriptor {
    * After this you can call `getStub()` safely.
    */
   whenReady(): Promise<void>;
-}
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
-export class StubNotReadyError extends Error {
-  constructor() {
-    super(
-      'Stub scan has not completed yet. ' +
-        'Await StubDescriptor.whenReady() before calling getStub().',
-    );
-    this.name = 'StubNotReadyError';
-  }
-}
-
-export class NoStubFoundError extends Error {
-  constructor(pattern: string) {
-    super(`No executable stub found for pattern: ${pattern}`);
-    this.name = 'NoStubFoundError';
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -310,8 +288,12 @@ export function registerStub(
       if (pool.length > 0) {
         return pool[Math.floor(Math.random() * pool.length)]!;
       }
-      if (!_ready) throw new StubNotReadyError();
-      throw new NoStubFoundError(patternStr);
+      if (!_ready) {
+        throw new Error(
+          'Stub scan has not completed yet. Await StubDescriptor.whenReady() before calling getStub().',
+        );
+      }
+      throw new Error(`No executable stub found for pattern: ${patternStr}`);
     },
   };
 }

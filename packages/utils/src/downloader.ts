@@ -6,8 +6,7 @@ import {
   readdirSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createHash, randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getCacheDir } from './cache.js';
 
@@ -176,9 +175,54 @@ function matchesZipEntry(fileName: string, entryName: string): boolean {
   );
 }
 
-function isSafeChildPath(root: string, targetPath: string): boolean {
-  const sep = root.includes('\\') ? '\\' : '/';
-  return targetPath === root || targetPath.startsWith(root + sep);
+export function isSafeChildPath(root: string, targetPath: string): boolean {
+  const base = resolve(root);
+  const target = resolve(targetPath);
+  const sep = base.includes('\\') ? '\\' : '/';
+  return target === base || target.startsWith(base + sep);
+}
+
+/**
+ * Resolves a git shorthand spec (`gh:owner/repo[/subdir][#ref]`, `gitlab:...`, `bitbucket:...`)
+ * into a downloadable tarball URL and optional subdirectory.
+ */
+export function resolveGitTarball(spec: string): {
+  url: string;
+  subdir: string;
+} {
+  const hashIdx = spec.indexOf('#');
+  const rawBase = hashIdx >= 0 ? spec.slice(0, hashIdx) : spec;
+  const ref = hashIdx >= 0 ? spec.slice(hashIdx + 1) || 'HEAD' : 'HEAD';
+  const match = rawBase.match(/^(gh|github|gitlab|bitbucket):(.+)$/i);
+  if (!match) {
+    throw new Error(
+      `Unsupported git spec "${spec}". Use gh:owner/repo[/subdir][#ref], gitlab:owner/repo, or bitbucket:owner/repo.`,
+    );
+  }
+  const provider = match[1]!.toLowerCase();
+  const parts = match[2]!.split('/').filter(Boolean);
+  if (parts.length < 2) {
+    throw new Error(`Invalid git spec "${spec}": expected owner/repo.`);
+  }
+  const [owner, repo, ...subParts] = parts;
+  const subdir = subParts.join('/');
+  const encodedRef = encodeURIComponent(ref);
+  if (provider === 'gitlab') {
+    return {
+      url: `https://gitlab.com/${owner}/${repo}/-/archive/${encodedRef}/${repo}-${encodedRef}.tar.gz`,
+      subdir,
+    };
+  }
+  if (provider === 'bitbucket') {
+    return {
+      url: `https://bitbucket.org/${owner}/${repo}/get/${encodedRef}.tar.gz`,
+      subdir,
+    };
+  }
+  return {
+    url: `https://codeload.github.com/${owner}/${repo}/tar.gz/${encodedRef}`,
+    subdir,
+  };
 }
 
 /**
@@ -332,36 +376,23 @@ export async function resolveOrDownloadDep(
   }
 
   const cacheDest = join(getDepsCacheDir(), basename(dep.target));
-  const tempDir = join(
-    tmpdir(),
-    `exoproc-dep-${randomBytes(6).toString('hex')}`,
-  );
-  mkdirSync(tempDir, { recursive: true });
+  options.onProgress?.(`Fetching ${dep.name} into ${cacheDest}`);
 
-  try {
-    options.onProgress?.(`Fetching ${dep.name} into ${cacheDest}`);
-    if (dep.extractFromZip || dep.extractAll) {
-      const tempZip = join(tempDir, `${randomBytes(6).toString('hex')}.zip`);
-      await downloadFile(dep.url, tempZip);
-      if (dep.extractFromZip) {
-        await extractEntryFromZip(tempZip, cacheDest, dep.extractFromZip);
-      } else {
-        await extractAllFromZip(tempZip, cacheDest);
-      }
-    } else {
-      await downloadFile(dep.url, cacheDest);
-    }
-
-    if (!verifyChecksum(cacheDest, dep)) {
-      await rm(cacheDest, { force: true });
-      throw new Error(`Checksum verification failed for ${dep.name}`);
-    }
-
-    copyToPackageTarget(cacheDest, dep, packageDir);
-    return cacheDest;
-  } finally {
-    await rm(tempDir, { recursive: true, force: true, maxRetries: 3 });
+  if (dep.extractFromZip || dep.extractAll) {
+    await downloadAndExtractArchive(dep.url, cacheDest, {
+      entryName: dep.extractFromZip,
+    });
+  } else {
+    await downloadFile(dep.url, cacheDest);
   }
+
+  if (!verifyChecksum(cacheDest, dep)) {
+    await rm(cacheDest, { force: true });
+    throw new Error(`Checksum verification failed for ${dep.name}`);
+  }
+
+  copyToPackageTarget(cacheDest, dep, packageDir);
+  return cacheDest;
 }
 
 export async function downloadPackageDeps(

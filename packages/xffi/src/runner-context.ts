@@ -213,3 +213,16 @@ export function executeInCall<T>(ctx: AccessorContext, fn: () => T): T {
   const callCtx: AccessorContext = { ...ctx, inCall: true };
   return getStorage().run(callCtx, fn);
 }
+
+/**
+ * Runs `fn` with `inCall: true` if an ambient accessor context is active,
+ * preventing internal helper `CFunction` calls (e.g. `malloc`, `VirtualAlloc`,
+ * `VirtualQuery`) from being re-routed through the ambient accessor.
+ */
+export function runInCall<T>(fn: () => T): T {
+  const ctx = getActiveContext();
+  if (ctx && !ctx.inCall) {
+    return executeInCall(ctx, fn);
+  }
+  return fn();
+}

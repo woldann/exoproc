@@ -9,16 +9,10 @@ import type { CMachineCode } from '../cmachinecode.js';
 import type { IStructArena } from '../struct/arena.js';
 import type { CCallResult } from '../types.js';
 import type { Pattern } from '../win/scanner.js';
-import { executeInCall, getActiveContext } from '../runner-context.js';
+import { runInCall } from '../runner-context.js';
 import * as debug from '../debug-helper.js';
 
-export function runInCall<T>(fn: () => T): T {
-  const ctx = getActiveContext();
-  if (ctx && !ctx.inCall) {
-    return executeInCall(ctx, fn);
-  }
-  return fn();
-}
+export { runInCall };
 
 /**
  * Minimal surface `MiddlewareAccessor`/`InittableMiddlewareAccessor` (and

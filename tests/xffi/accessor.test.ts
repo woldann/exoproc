@@ -2,10 +2,9 @@ import { expect, test, describe } from 'bun:test';
 import { ptr as bunPtr } from 'bun:ffi';
 import {
   localMemoryAccessor,
-  localCallableMemoryAccessor,
   AbstractMemoryAccessor,
   AbstractCallableMemoryAccessor,
-  RemoteProcessMemoryAccessor,
+  RemoteCallableMemoryAccessor,
   resolveAddress,
   readString,
   Struct,
@@ -35,7 +34,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
 
     const tp = getGlobalDummyProcess();
 
-    const remote = new RemoteProcessMemoryAccessor(tp.pid, {
+    const remote = new RemoteCallableMemoryAccessor(tp.pid, {
       handle: tp.handle,
       closeHandle: false,
     });
@@ -71,7 +70,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     // protect/query/free touch nothing but that page.
     const tp = getGlobalDummyProcess();
 
-    const remote = new RemoteProcessMemoryAccessor(tp.pid, {
+    const remote = new RemoteCallableMemoryAccessor(tp.pid, {
       handle: tp.handle,
       closeHandle: false,
     });
@@ -320,18 +319,12 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     const strlen = libc.symbols.strlen;
     expect(strlen.address).not.toBe(0);
 
-    // 1. Verify localCallableMemoryAccessor implements ICallableMemoryAccessor
-    const valAsync = await localCallableMemoryAccessor.call(
-      strlen,
-      'Hello World!',
-    );
+    // 1. Verify localMemoryAccessor implements ICallableMemoryAccessor
+    const valAsync = await localMemoryAccessor.call(strlen, 'Hello World!');
     expect(valAsync).toBe(12n);
 
     // 2. Verify another string call
-    const valExplicit = await localCallableMemoryAccessor.call(
-      strlen,
-      'Merhaba',
-    );
+    const valExplicit = await localMemoryAccessor.call(strlen, 'Merhaba');
     expect(valExplicit).toBe(7n);
 
     libc.close();
@@ -406,7 +399,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
       args: ['i32', 'i32'],
     });
 
-    const resultAsync = await localCallableMemoryAccessor.call(sc, 40, 2);
+    const resultAsync = await localMemoryAccessor.call(sc, 40, 2);
     expect(resultAsync).toBe(42);
   });
 
@@ -418,7 +411,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     });
 
     // 1. Allocate machineCode and get remote address
-    const remoteAddr = await localCallableMemoryAccessor.machineCode(localSc);
+    const remoteAddr = await localMemoryAccessor.machineCode(localSc);
     expect(remoteAddr).not.toBe(0);
 
     // 2. Clone machineCode for the remote address
@@ -426,15 +419,11 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     expect(remoteSc.ptr).toBeDefined();
 
     // 3. Call via remoteSc.call(accessor, arg1, arg2)
-    const valCall = await remoteSc.call(localCallableMemoryAccessor, 6, 7);
+    const valCall = await remoteSc.call(localMemoryAccessor, 6, 7);
     expect(valCall).toBe(42);
 
     // 4. Call via accessor.call(localSc, arg1, arg2) — auto-allocates and clones
-    const valAccessorCall = await localCallableMemoryAccessor.call(
-      localSc,
-      6,
-      7,
-    );
+    const valAccessorCall = await localMemoryAccessor.call(localSc, 6, 7);
     expect(valAccessorCall).toBe(42);
   });
 });

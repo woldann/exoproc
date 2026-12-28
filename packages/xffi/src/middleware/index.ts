@@ -9,7 +9,6 @@ export {
 } from './base.js';
 export { InittableMiddlewareAccessor } from './inittable.js';
 export {
-  AccessorSealedError,
   HostAccessor,
   withFileLock,
   type HostAccessorSession,

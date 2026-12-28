@@ -3,7 +3,7 @@ import {
   cjitopen,
   readString,
   CType,
-  localCallableMemoryAccessor,
+  localMemoryAccessor,
 } from '../../packages/xffi/src/index.js';
 import { ptr as bunPtr } from 'bun:ffi';
 import {
@@ -55,9 +55,9 @@ describe('accessors > String Reading & Marshalling', () => {
     });
 
     const get_length = lib.symbols.get_length;
-    const host = new HostAccessor(localCallableMemoryAccessor);
+    const host = new HostAccessor(localMemoryAccessor);
     const marshallingAccessor = new MarshallingCallableAccessor(
-      localCallableMemoryAccessor,
+      localMemoryAccessor,
       host,
     );
     host.backend = marshallingAccessor;

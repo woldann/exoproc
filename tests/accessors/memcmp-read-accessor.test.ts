@@ -1,6 +1,6 @@
 import { expect, test, describe } from 'bun:test';
 import {
-  localCallableMemoryAccessor,
+  localMemoryAccessor,
   type ICallableMemoryAccessor,
   type CFunction,
   type CCallResult,
@@ -14,24 +14,21 @@ import {
 describe('accessors > MemcmpReadAccessor', () => {
   test('should resolve memory correctly byte-by-byte using memcmp binary search', async () => {
     let callCount = 0;
-    const spyBackend = new Proxy<ICallableMemoryAccessor>(
-      localCallableMemoryAccessor,
-      {
-        get(target, prop, receiver) {
-          if (prop === 'call') {
-            return async (
-              func: CFunction,
-              ...args: any[]
-            ): Promise<CCallResult> => {
-              callCount++;
-              return target.call(func, ...args);
-            };
-          }
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
+    const spyBackend = new Proxy<ICallableMemoryAccessor>(localMemoryAccessor, {
+      get(target, prop, receiver) {
+        if (prop === 'call') {
+          return async (
+            func: CFunction,
+            ...args: any[]
+          ): Promise<CCallResult> => {
+            callCount++;
+            return target.call(func, ...args);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
       },
-    );
+    });
 
     const host = new HostAccessor(spyBackend);
     const accessor = new MemcmpReadAccessor(spyBackend, host);

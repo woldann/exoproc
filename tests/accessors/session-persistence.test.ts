@@ -2,15 +2,10 @@ import { expect, test, describe, afterAll } from 'bun:test';
 import { existsSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import {
-  HostAccessor,
-  AccessorSealedError,
-  type HostAccessorSession,
-} from 'bun-xffi';
+import { HostAccessor, type HostAccessorSession } from 'bun-xffi';
 import {
   createAccessorWithoutInit,
   createAccessor,
-  createAccessorFromFile,
   IndirectNThreadHostAccessor,
 } from 'exoproc-accessors';
 import { getGlobalDummyProcess } from 'exoproc-dummy';
@@ -75,7 +70,7 @@ describe('HostAccessor Pipeline Blueprint and Hibernation', () => {
     await accessor.save(filePath);
     expect(accessor.isSealed).toBe(true);
 
-    // Verify subsequent ops throw AccessorSealedError
+    // Verify subsequent ops throw after seal()
     await expect(accessor.alloc(64)).rejects.toThrow(/sealed\/hibernated/);
 
     // Load from file via createAccessor(filePath)

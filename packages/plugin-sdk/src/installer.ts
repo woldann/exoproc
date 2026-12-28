@@ -1,6 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { downloadAndExtractArchive } from 'exoproc-utils';
+import {
+  downloadAndExtractArchive,
+  isSafeChildPath,
+  resolveGitTarball,
+} from 'exoproc-utils';
 import {
   getGlobalPluginsConfigPath,
   getGlobalPluginsDir,
@@ -168,49 +172,6 @@ function inferRemoteName(spec: string): string {
       .replace(/\.tgz$/i, '')
       .replace(/\.git$/i, ''),
   );
-}
-
-function isInsideDir(baseDir: string, targetPath: string): boolean {
-  const base = resolve(baseDir);
-  const target = resolve(targetPath);
-  const sep = base.includes('\\') ? '\\' : '/';
-  return target.startsWith(`${base}${sep}`);
-}
-
-function resolveGitTarball(spec: string): { url: string; subdir: string } {
-  const hashIdx = spec.indexOf('#');
-  const rawBase = hashIdx >= 0 ? spec.slice(0, hashIdx) : spec;
-  const ref = hashIdx >= 0 ? spec.slice(hashIdx + 1) || 'HEAD' : 'HEAD';
-  const match = rawBase.match(/^(gh|github|gitlab|bitbucket):(.+)$/i);
-  if (!match) {
-    throw new Error(
-      `Unsupported git plugin spec "${spec}". Use gh:owner/repo[/subdir][#ref], gitlab:owner/repo, or bitbucket:owner/repo.`,
-    );
-  }
-  const provider = match[1]!.toLowerCase();
-  const parts = match[2]!.split('/').filter(Boolean);
-  if (parts.length < 2) {
-    throw new Error(`Invalid git plugin spec "${spec}": expected owner/repo.`);
-  }
-  const [owner, repo, ...subParts] = parts;
-  const subdir = subParts.join('/');
-  const encodedRef = encodeURIComponent(ref);
-  if (provider === 'gitlab') {
-    return {
-      url: `https://gitlab.com/${owner}/${repo}/-/archive/${encodedRef}/${repo}-${encodedRef}.tar.gz`,
-      subdir,
-    };
-  }
-  if (provider === 'bitbucket') {
-    return {
-      url: `https://bitbucket.org/${owner}/${repo}/get/${encodedRef}.tar.gz`,
-      subdir,
-    };
-  }
-  return {
-    url: `https://codeload.github.com/${owner}/${repo}/tar.gz/${encodedRef}`,
-    subdir,
-  };
 }
 
 async function downloadGitTemplate(
@@ -566,7 +527,8 @@ export async function uninstallPlugin(
   if (
     (entry.managed === 'git' || entry.managed === 'tarball') &&
     entry.installDir &&
-    isInsideDir(pluginsDir, entry.installDir) &&
+    resolve(entry.installDir) !== resolve(pluginsDir) &&
+    isSafeChildPath(pluginsDir, entry.installDir) &&
     existsSync(entry.installDir)
   ) {
     rmSync(entry.installDir, { recursive: true, force: true });

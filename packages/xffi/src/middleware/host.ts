@@ -21,15 +21,6 @@ import {
 } from './base.js';
 import { InittableMiddlewareAccessor } from './inittable.js';
 
-export class AccessorSealedError extends Error {
-  constructor(
-    message: string = 'HostAccessor is sealed/hibernated after save(). Restore from file to resume operations.',
-  ) {
-    super(message);
-    this.name = 'AccessorSealedError';
-  }
-}
-
 /**
  * Descriptor for a layer in the accessor decorator chain.
  */
@@ -141,7 +132,9 @@ export class HostAccessor extends InittableMiddlewareAccessor {
 
   protected checkSealed(): void {
     if (this._isSealed) {
-      throw new AccessorSealedError();
+      throw new Error(
+        'HostAccessor is sealed/hibernated after save(). Restore from file to resume operations.',
+      );
     }
   }
 

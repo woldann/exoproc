@@ -2,7 +2,7 @@ import { expect, test, describe } from 'bun:test';
 import { ptr as bunPtr } from 'bun:ffi';
 import {
   localMemoryAccessor,
-  RemoteProcessMemoryAccessor,
+  RemoteCallableMemoryAccessor,
   resolveAddress,
   NativeMemory,
   Pattern,
@@ -179,13 +179,13 @@ describe('xffi > Scanner & Pattern Scanning API', () => {
     });
   });
 
-  describe('RemoteProcessMemoryAccessor Scanning', () => {
-    test('should support scan on remote memory using RemoteProcessMemoryAccessor (JS-based)', async () => {
+  describe('RemoteCallableMemoryAccessor Scanning', () => {
+    test('should support scan on remote memory using RemoteCallableMemoryAccessor (JS-based)', async () => {
       if (process.platform !== 'win32') return;
 
       const tp = getGlobalDummyProcess();
 
-      const remote = new RemoteProcessMemoryAccessor(tp.pid, {
+      const remote = new RemoteCallableMemoryAccessor(tp.pid, {
         handle: tp.handle,
         closeHandle: false,
       });
