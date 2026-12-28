@@ -57,6 +57,6 @@
     "bun-winapi": "^0.8.2",
     "bun-xffi": "^0.8.2",
     "exoproc-accessors": "^0.8.2",
-    "exoproc-ipc": "^0.8.1"
+    "exoproc-utils": "^0.8.1"
   }
 }

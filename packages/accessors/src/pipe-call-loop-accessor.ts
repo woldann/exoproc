@@ -16,8 +16,8 @@ import {
   encodeFrame,
   generatePipeName,
   toWindowsPipePath,
-  type IpcFrame,
-} from 'exoproc-ipc';
+  type WireFrame,
+} from 'exoproc-utils';
 import {
   HOOK_ACTION,
   HOOK_CALL_HEADER_SIZE,
@@ -84,7 +84,7 @@ export class PipeCallLoopAccessor
   private pending = new Map<
     number,
     {
-      resolve: (frame: IpcFrame) => void;
+      resolve: (frame: WireFrame) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }
@@ -294,7 +294,7 @@ export class PipeCallLoopAccessor
     this.decoder = new FrameDecoder();
 
     socket.on('data', (chunk: Buffer) => {
-      let frames: IpcFrame[];
+      let frames: WireFrame[];
       try {
         frames = this.decoder.push(chunk);
       } catch (err) {
@@ -321,8 +321,8 @@ export class PipeCallLoopAccessor
     socket.on('error', onDisconnect);
   }
 
-  private sendRequest(payload: Buffer): Promise<IpcFrame> {
-    const run = async (): Promise<IpcFrame> => {
+  private sendRequest(payload: Buffer): Promise<WireFrame> {
+    const run = async (): Promise<WireFrame> => {
       const socket = this.socket;
       if (!socket || socket.destroyed) {
         throw new Error('PipeCallLoopAccessor is not connected');
@@ -330,7 +330,7 @@ export class PipeCallLoopAccessor
       const reqId = this.nextReqId++;
       const frame = encodeFrame(FrameType.CALLBACK_RES, reqId, payload);
 
-      return await new Promise<IpcFrame>((resolve, reject) => {
+      return await new Promise<WireFrame>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pending.delete(reqId);
           reject(

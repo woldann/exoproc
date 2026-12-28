@@ -13,7 +13,6 @@ export * as nthread from 'bun-nthread';
 export * as thunks from 'exoproc-thunks';
 export * as hooks from 'exoproc-hooks';
 export * as capstone from 'bun-capstone';
-export * as ipc from 'exoproc-ipc';
 export * as asm from 'exoproc-asm';
 export * as accessors from 'exoproc-accessors';
 export * as utils from 'exoproc-utils';

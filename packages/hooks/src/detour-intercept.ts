@@ -31,7 +31,7 @@ import {
   FrameDecoder,
   FrameType,
   resolvePipeEndpoint,
-} from 'exoproc-ipc';
+} from 'exoproc-utils';
 
 const TLS_OUT_OF_INDEXES = 0xffffffff;
 let nextManagerSeq = 1;

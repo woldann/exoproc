@@ -4,7 +4,6 @@ import { createMcpServerAsync } from './server.js';
 
 export * from './server.js';
 export * from './tools/index.js';
-export * as ipc from 'exoproc-ipc';
 
 export async function main(argv: string[] = process.argv.slice(2)) {
   const extraPluginSources: string[] = [];

@@ -7,7 +7,7 @@ import { ioExactThunk, PIPE_FRAME_HEADER_SIZE } from './pipe-bridge.js';
 import { retThunk } from './primitives.js';
 import type { ThunkDef } from './types.js';
 
-/** Matches `exoproc-ipc` FrameType constants for hook callbacks. */
+/** Matches `exoproc-utils` `FrameType` constants for hook callbacks. */
 export const HOOK_FRAME_TYPE = {
   CALLBACK_REQ: 0x20,
   CALLBACK_RES: 0x21,

@@ -3,7 +3,7 @@ import { defineThunk } from './define.js';
 import { retThunk } from './primitives.js';
 import type { ThunkDef } from './types.js';
 
-/** Matches `exoproc-ipc` wire constants (kept local to avoid circular deps). */
+/** Matches `exoproc-utils` 9-byte wire constants (kept local so thunks stays zero-dep). */
 export const PIPE_FRAME_HEADER_SIZE = 9;
 export const PIPE_FRAME_TYPE = {
   RAW_REQ: 0x30,
@@ -112,7 +112,7 @@ export interface PipeBridgeOptions {
 }
 
 /**
- * Builds a modular, `exoproc-ipc` 9-byte-compatible NamedPipe bridge thunk
+ * Builds a modular, `exoproc-utils` 9-byte-compatible NamedPipe bridge thunk
  * composed from shared `ioExactThunk()` and `memCopyThunk()` dependencies.
  *
  * Requires imports:
@@ -188,7 +188,7 @@ export function createPipeBridgeThunk(options: PipeBridgeOptions): ThunkDef {
           t.asm((a) => a.mov('rbx', 'rax'));
 
           t.loop((ctrl) => {
-            // Read 9-byte exoproc-ipc frame header
+            // Read 9-byte wire frame header
             t.asm((a) => {
               a.mov('rcx', 'rbx');
               a.mov('rdx', 'r12');

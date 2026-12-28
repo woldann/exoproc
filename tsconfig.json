@@ -48,7 +48,6 @@
       "bun-nshm": ["./packages/nshm/src/index.ts"],
       "@exoproc/win32-abi": ["./packages/win32/abi/src/index.ts"],
       "win32-abi": ["./packages/win32/abi/src/index.ts"],
-      "exoproc-ipc": ["./packages/ipc/src/index.ts"],
       "exoproc-plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
       "exoproc": ["./packages/exoproc/src/index.ts"],
       "exoproc/sdk": ["./packages/exoproc/src/sdk.ts"]
@@ -58,9 +57,6 @@
   "references": [
     {
       "path": "./packages/utils"
-    },
-    {
-      "path": "./packages/ipc"
     },
     {
       "path": "./packages/win32/abi"

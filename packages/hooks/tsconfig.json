@@ -15,7 +15,7 @@
       "path": "../thunks"
     },
     {
-      "path": "../ipc"
+      "path": "../utils"
     },
     {
       "path": "../win32/api"

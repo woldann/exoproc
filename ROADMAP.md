@@ -68,7 +68,7 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
 │                                                                                  │
 │  [Shared Foundation & JVM Subsystems]                                            │
 │  ├── exoproc-accessors (Composite memcmp, memset, process caching)              │
-│  ├── exoproc-ipc (Named Pipe Hub, UNIX domain sockets, agent RPC)                │
+│  ├── exoproc-utils (wire frame protocol, downloader, cache, logger)             │
 │  ├── exoproc-plugin-sdk (Dynamic plugin host, requires ordering, installer)      │
 │  └── exoproc-utils (Binary cache, SHA-1/256 integrity, shared logging)          │
 └──────────────────────────────────────────────────────────────────────────────────┘
@@ -81,7 +81,7 @@ Exoproc follows an **Umbrella Architecture** model: a collection of modular, sin
 - [x] **Zero-Injection Thread Redirection (`bun-nthread`):** Hijacks remote threads via thread context manipulation (`SetThreadContext`) and execution stubs without code injection or `CreateRemoteThread`.
 - [x] **5-Byte JMP Trampoline Detours (`bun-minhook`):** Disassembles prologues with Capstone, builds relative near trampolines, and provides 14-byte absolute far-detour relays.
 - [x] **C-to-Shellcode JIT Compilation (`bun-xffi`):** Dynamic in-memory compilation of C code into relocatable machine code using TinyCC (`cmachinecode`), with automatic Win32 symbol resolution.
-- [x] **Named Pipe IPC Hub (`exoproc-ipc`):** High-speed inter-process communication for diagnostics and agent RPC.
+- [x] **Transport-Agnostic Wire Protocol (`exoproc-utils`):** Shared 9-byte binary frame encoder/decoder and `parseEndpoint()` for Named Pipes, Unix domain sockets, and TCP.
 - [x] **Dynamic Plugin SDK (`exoproc-plugin-sdk`):** Dependency-ordered plugin host, `giget` / SHA-256 tarball installer, remote catalogs, and scaffolding.
 - [x] **20-Tool Model Context Protocol Server (`packages/exoproc/src/mcp/`):** Native stdio MCP transport for Claude Code, Cursor, Windsurf, Claude Desktop, Antigravity, Cline, OpenCode, and Zed.
 - [x] **Ahead-Of-Time (AOT) Windows Binary:** Standalone `exoproc.exe` with API trimming (`--trim`) and smart zero-latency caching.

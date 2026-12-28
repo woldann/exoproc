@@ -21,7 +21,6 @@
         "bun-nthread": "^0.8.2",
         "bun-winapi": "^0.8.2",
         "bun-xffi": "^0.8.2",
-        "exoproc-ipc": "^0.8.1",
         "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
       },
@@ -73,7 +72,6 @@
         "exoproc-accessors": "^0.8.2",
         "exoproc-asm": "^0.7.1",
         "exoproc-hooks": "^0.1.1",
-        "exoproc-ipc": "^0.8.1",
         "exoproc-plugin-sdk": "^0.2.1",
         "exoproc-thunks": "^0.1.1",
         "exoproc-utils": "^0.8.1",
@@ -89,18 +87,11 @@
         "bun-winapi": "^0.8.2",
         "bun-xffi": "^0.8.2",
         "exoproc-accessors": "^0.8.2",
-        "exoproc-ipc": "^0.8.1",
         "exoproc-thunks": "^0.1.1",
+        "exoproc-utils": "^0.8.1",
       },
       "devDependencies": {
         "@types/bun": "latest",
-      },
-    },
-    "packages/ipc": {
-      "name": "exoproc-ipc",
-      "version": "0.8.1",
-      "dependencies": {
-        "exoproc-utils": "^0.8.1",
       },
     },
     "packages/minhook": {
@@ -137,6 +128,7 @@
       "name": "exoproc-plugin-sdk",
       "version": "0.2.1",
       "dependencies": {
+        "exoproc-utils": "^0.8.1",
         "zod": "^3.24.1",
       },
     },
@@ -424,8 +416,6 @@
     "exoproc-dummy": ["exoproc-dummy@workspace:packages/dummy"],
 
     "exoproc-hooks": ["exoproc-hooks@workspace:packages/hooks"],
-
-    "exoproc-ipc": ["exoproc-ipc@workspace:packages/ipc"],
 
     "exoproc-plugin-sdk": ["exoproc-plugin-sdk@workspace:packages/plugin-sdk"],
 

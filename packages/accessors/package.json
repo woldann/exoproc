@@ -55,7 +55,6 @@
     "bun-nthread": "^0.8.2",
     "bun-nshm": "^0.7.1",
     "exoproc-thunks": "^0.1.1",
-    "exoproc-ipc": "^0.8.1",
     "exoproc-utils": "^0.8.1"
   }
 }

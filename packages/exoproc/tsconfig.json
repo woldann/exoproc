@@ -17,7 +17,6 @@
     { "path": "../accessors" },
     { "path": "../hooks" },
     { "path": "../thunks" },
-    { "path": "../ipc" },
     { "path": "../asm" },
     { "path": "../utils" }
   ]

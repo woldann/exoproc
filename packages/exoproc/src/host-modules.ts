@@ -2,7 +2,6 @@ import * as accessors from 'exoproc-accessors';
 import * as asm from 'exoproc-asm';
 import * as capstone from 'bun-capstone';
 import * as hooks from 'exoproc-hooks';
-import * as ipc from 'exoproc-ipc';
 import * as minhook from 'bun-minhook';
 import * as nthread from 'bun-nthread';
 import * as pluginSdk from 'exoproc-plugin-sdk';
@@ -44,7 +43,6 @@ export function ensureExoprocHostModules(): void {
       'exoproc-accessors': accessors,
       'exoproc-hooks': hooks,
       'exoproc-thunks': thunks,
-      'exoproc-ipc': ipc,
       'exoproc-asm': asm,
       'exoproc-utils': utils,
       'win32-abi': win32Abi,

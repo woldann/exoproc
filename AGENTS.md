@@ -78,7 +78,7 @@ exoproc-asm           (x64 assembler & stub emitter)
   ^
 exoproc-thunks            (deduplicated x64 thunk registry, gadget reuse, call/hook pipe bridges)
   ^
-exoproc-ipc           (Named Pipe & Unix socket IPC helpers)
+exoproc-utils         (transport-agnostic 9-byte wire frame protocol & endpoint parser)
   ^
 exoproc-accessors     (composite host/middleware stacks, indirect call redirectors, pipe loops, lockable)
   ^

@@ -76,7 +76,7 @@ Exoproc is a modular toolkit — use any package standalone without `exoproc` CL
 | `bun-minhook`        | 5-byte relative `jmp` + relocated trampoline/detour engine with far-detour relays |
 | `exoproc-accessors`  | Composite host/middleware stacks, indirect call redirectors, pipe loops, lockable |
 | `exoproc-hooks`      | `DetourInterceptManager`, `InterceptDetourManager`, and hook capability adapters  |
-| `exoproc-ipc`        | Framed NamedPipe & Unix socket IPC server/client                                  |
+| `exoproc-utils`      | Logger, OS cache, downloader, and transport-agnostic 9-byte wire protocol         |
 | `bun-capstone`       | Capstone 4.0.2 x86_64 disassembler bindings (`bun-capstone-abi`)                  |
 | `bun-nshm`           | Win32 shared memory transport & de-elevated process spawning                      |
 | `exoproc-asm`        | Minimal x64 assembler & stub emitter                                              |

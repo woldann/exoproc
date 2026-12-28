@@ -91,7 +91,6 @@ const TEST_DIR_TO_PACKAGE: Record<string, string> = {
   asm: 'exoproc-asm',
   capstone: 'bun-capstone',
   exoproc: 'exoproc',
-  ipc: 'exoproc-ipc',
   minhook: 'bun-minhook',
   nshm: 'bun-nshm',
   nthread: 'bun-nthread',
