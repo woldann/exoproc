@@ -284,9 +284,10 @@ function resolvePaths(options: {
 }
 
 /**
- * Installs a self-contained Exoproc plugin from a GitHub/git spec (`giget`),
+ * Installs a self-contained Exoproc plugin from a GitHub/git spec,
  * a release `.tar.gz` URL (with optional SHA-256 verification), or a local
- * directory — zero `npm`, zero `bun add`, zero `node_modules` required.
+ * directory / single `.ts`/`.js` file — zero `npm`, zero `bun add`, zero
+ * `node_modules` required.
  * Automatically resolves and installs missing `requires` plugin dependencies.
  */
 export async function installPlugin(
@@ -540,7 +541,13 @@ export async function uninstallPlugin(
 }
 
 export interface PluginUpdateResult {
-  updated: Array<{ name: string; source: string; version?: string }>;
+  updated: Array<{
+    name: string;
+    source: string;
+    version?: string;
+    previousVersion?: string;
+    changed?: boolean;
+  }>;
   skipped: Array<{ name: string; reason: string }>;
 }
 
@@ -630,10 +637,16 @@ export async function updatePlugins(
       ...(nextVersion ? { version: nextVersion } : {}),
       ...(nextSha ? { sha256: nextSha } : {}),
     });
+    const changed =
+      nextVersion && entry.version
+        ? Bun.semver.order(nextVersion, entry.version) !== 0
+        : undefined;
     updated.push({
       name: entry.name,
       source: entry.source,
       ...(nextVersion ? { version: nextVersion } : {}),
+      ...(entry.version ? { previousVersion: entry.version } : {}),
+      ...(changed !== undefined ? { changed } : {}),
     });
   }
 

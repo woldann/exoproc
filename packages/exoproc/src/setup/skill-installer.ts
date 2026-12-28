@@ -6,7 +6,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 export const BUNDLED_SKILL_NAMES = ['exoproc'] as const;
 
@@ -64,7 +63,7 @@ export function discoverPluginSkills(skillDirs: string[]): DiscoveredSkill[] {
 
 export function getSkillContent(skillName = 'exoproc'): string | null {
   const safeName = skillName.trim() || 'exoproc';
-  const here = dirname(fileURLToPath(import.meta.url));
+  const here = import.meta.dir;
   const candidates = [
     join(process.cwd(), '.agents', 'skills', safeName, 'SKILL.md'),
     join(process.cwd(), '..', '..', '.agents', 'skills', safeName, 'SKILL.md'),

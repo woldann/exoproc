@@ -22,6 +22,7 @@ import {
   loadConfiguredPlugins,
   loadPluginFromSource,
   readPluginsConfig,
+  registerHostModules,
   removePluginEntry,
   resolveConfiguredPlugins,
   resolvePluginOrder,
@@ -529,5 +530,68 @@ describe('exoproc-plugin-sdk', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('loads zero-build single .ts plugin using Bun.plugin host modules and .c loader', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exoproc-zero-build-'));
+    try {
+      const marker = { id: Math.random() };
+      registerHostModules(
+        {
+          'exoproc:test-zero-build': { marker },
+        },
+        { name: 'exoproc-test-zero-build', enableCLoader: true },
+      );
+
+      writeFileSync(
+        join(dir, 'detour.c'),
+        'int hook_fn(int x) { return x * 2; }\n',
+      );
+      const pluginFile = join(dir, 'my-hook.ts');
+      writeFileSync(
+        pluginFile,
+        `import { marker } from 'exoproc:test-zero-build';
+import detourSrc from './detour.c';
+
+export default {
+  name: 'zero-build-hook',
+  version: '0.1.0',
+  api: { sameRef: marker, hasHook: detourSrc.includes('return x * 2') },
+};
+`,
+      );
+
+      expect(inferPluginName(pluginFile)).toBe('my-hook');
+      const plugin = await loadPluginFromSource(pluginFile);
+      expect(plugin.name).toBe('zero-build-hook');
+      const api = plugin.api as { sameRef: unknown; hasHook: boolean };
+      expect(api.sameRef).toBe(marker);
+      expect(api.hasHook).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('enforces plugin engines.exoproc semver compatibility via Bun.semver', async () => {
+    const host = new PluginHost({ hostVersion: '0.8.2' });
+    await expect(
+      host.initialize([
+        defineExoprocPlugin({
+          name: 'future-plugin',
+          version: '1.0.0',
+          engines: { exoproc: '>=9.0.0' },
+        }),
+      ]),
+    ).rejects.toThrow(/requires exoproc ">=9.0.0"/);
+
+    const compatible = new PluginHost({ hostVersion: '0.8.2' });
+    await compatible.initialize([
+      defineExoprocPlugin({
+        name: 'ok-plugin',
+        version: '1.0.0',
+        engines: { exoproc: '>=0.8.0' },
+      }),
+    ]);
+    expect(compatible.getContext().listPlugins()).toEqual(['ok-plugin']);
   });
 });

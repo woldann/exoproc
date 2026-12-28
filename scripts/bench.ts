@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -54,12 +53,13 @@ function main() {
 
   try {
     const runner = resolveRunner();
-    const res = spawnSync(runner.cmd, runner.args, {
+    const res = Bun.spawnSync([runner.cmd, ...runner.args], {
       cwd: tempDir,
-      stdio: 'inherit',
+      stdin: 'inherit',
+      stdout: 'inherit',
+      stderr: 'inherit',
     });
-    if (res.error) throw res.error;
-    process.exit(res.status ?? 1);
+    process.exit(res.exitCode ?? 1);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

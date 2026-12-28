@@ -21,6 +21,8 @@ import {
   type PluginDoctorReport,
 } from 'exoproc-plugin-sdk';
 
+import { ensureExoprocHostModules } from '../host-modules.js';
+
 function printUsage(): void {
   console.log(`Usage: exoproc plugin <subcommand> [options]
 
@@ -36,7 +38,7 @@ Subcommands:
                                     Scaffold a new standalone plugin project
   list [--json]                     Show configured plugins (global + project)
   add <path> [--name <id>] [--project]
-                                    Register an existing local plugin directory
+                                    Register a local plugin directory or single .ts/.js file
   enable <name> [--project]         Enable a configured plugin
   disable <name> [--project]        Disable a configured plugin
   doctor [--json]                   Validate plugin loading & dependency graph
@@ -71,6 +73,7 @@ function strFlag(v: unknown): string | undefined {
 }
 
 export async function commandPlugin(args: string[]): Promise<void> {
+  ensureExoprocHostModules();
   const { values, positionals } = parsePluginArgs(args);
   const sub = positionals[0] ?? 'list';
   const target = positionals[1];
@@ -184,7 +187,7 @@ export async function commandPlugin(args: string[]): Promise<void> {
         console.log(`Scaffolded Exoproc plugin "${res.name}" in ${res.dir}`);
         for (const f of res.files) console.log(`  + ${f}`);
         console.log(
-          `\nNext:\n  cd ${target}\n  bun install && bun run build\n  exoproc plugin add .\n  exoproc plugin doctor`,
+          `\nNext:\n  cd ${target}\n  exoproc plugin add .\n  exoproc plugin doctor`,
         );
       });
     },

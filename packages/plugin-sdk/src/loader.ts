@@ -1,5 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getGlobalPluginsDir, getProjectPluginsDir } from './config.js';
@@ -8,6 +7,15 @@ import type {
   ExoprocPluginEntry,
   PluginPackageManifest,
 } from './types.js';
+
+const DIRECTORY_ENTRY_CANDIDATES = [
+  'src/index.ts',
+  'index.ts',
+  'index.mts',
+  'dist/index.js',
+  'index.js',
+  'index.mjs',
+];
 
 function isExoprocPlugin(value: unknown): value is ExoprocPlugin {
   if (!value || typeof value !== 'object') return false;
@@ -26,6 +34,14 @@ function isLocalSource(source: string): boolean {
     source.startsWith('../') ||
     source.startsWith('file://')
   );
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -49,36 +65,52 @@ export function extractPackageName(spec: string): string {
   return slash >= 0 ? base.slice(0, slash) : base;
 }
 
+/**
+ * Resolves a plugin directory's entry URL from `package.json` (`exports['.']` / `main`)
+ * or falls back to zero-build TypeScript/JavaScript entry conventions
+ * (`src/index.ts`, `index.ts`, `dist/index.js`, `index.js`, `index.mjs`).
+ */
 export function resolvePackageEntryUrl(pkgRoot: string): string | null {
   const pkgJsonPath = join(pkgRoot, 'package.json');
-  if (!existsSync(pkgJsonPath)) return null;
-  try {
-    const pkg = JSON.parse(
-      readFileSync(pkgJsonPath, 'utf8'),
-    ) as PluginPackageManifest;
-    const expDot = pkg.exports?.['.'];
-    let entry: string | undefined;
-    if (typeof expDot === 'string') {
-      entry = expDot;
-    } else if (expDot && typeof expDot === 'object') {
-      const rec = expDot as Record<string, unknown>;
-      if (typeof rec.import === 'string') {
-        entry = rec.import;
-      } else if (
-        rec.import &&
-        typeof rec.import === 'object' &&
-        typeof (rec.import as { default?: unknown }).default === 'string'
-      ) {
-        entry = (rec.import as { default: string }).default;
-      } else if (typeof rec.default === 'string') {
-        entry = rec.default;
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const pkg = JSON.parse(
+        readFileSync(pkgJsonPath, 'utf8'),
+      ) as PluginPackageManifest;
+      const expDot = pkg.exports?.['.'];
+      let entry: string | undefined;
+      if (typeof expDot === 'string') {
+        entry = expDot;
+      } else if (expDot && typeof expDot === 'object') {
+        const rec = expDot as Record<string, unknown>;
+        if (typeof rec.import === 'string') {
+          entry = rec.import;
+        } else if (
+          rec.import &&
+          typeof rec.import === 'object' &&
+          typeof (rec.import as { default?: unknown }).default === 'string'
+        ) {
+          entry = (rec.import as { default: string }).default;
+        } else if (typeof rec.default === 'string') {
+          entry = rec.default;
+        }
       }
+      entry ??= pkg.main;
+      if (entry) {
+        const abs = join(pkgRoot, entry);
+        if (existsSync(abs)) {
+          return pathToFileURL(abs).href;
+        }
+      }
+    } catch {}
+  }
+
+  for (const rel of DIRECTORY_ENTRY_CANDIDATES) {
+    const candidate = join(pkgRoot, rel);
+    if (existsSync(candidate)) {
+      return pathToFileURL(candidate).href;
     }
-    entry ??= pkg.main;
-    if (entry) {
-      return pathToFileURL(join(pkgRoot, entry)).href;
-    }
-  } catch {}
+  }
   return null;
 }
 
@@ -104,7 +136,8 @@ export function resolvePluginPackageDir(
     return options.installDir;
   }
   if (isLocalSource(source)) {
-    return source.startsWith('file://') ? null : source;
+    if (source.startsWith('file://')) return null;
+    return isDirectory(source) ? source : null;
   }
   const pkgName = extractPackageName(source);
   const searchDirs = options.searchDirs ?? getDefaultSearchDirs(options.cwd);
@@ -129,7 +162,10 @@ function resolveImportTarget(
   }
   if (isLocalSource(source)) {
     if (source.startsWith('file://')) return source;
-    return resolvePackageEntryUrl(source) ?? pathToFileURL(source).href;
+    if (isDirectory(source)) {
+      return resolvePackageEntryUrl(source) ?? pathToFileURL(source).href;
+    }
+    return pathToFileURL(source).href;
   }
 
   const pkgName = extractPackageName(source);
@@ -140,23 +176,20 @@ function resolveImportTarget(
       const entryUrl = resolvePackageEntryUrl(candidate);
       if (entryUrl) return entryUrl;
     }
-    const pkgJson = join(dir, 'package.json');
-    if (existsSync(pkgJson)) {
-      try {
-        const req = createRequire(pkgJson);
-        const resolved = req.resolve(pkgName);
-        return pathToFileURL(resolved).href;
-      } catch {}
-    }
+    try {
+      const resolved = Bun.resolveSync(pkgName, dir);
+      return pathToFileURL(resolved).href;
+    } catch {}
   }
 
   return source;
 }
 
 /**
- * Dynamically imports an `ExoprocPlugin` from a package specifier, managed
- * plugin store, or local path. Supports `export default plugin`,
- * `export const plugin = ...`, or factory functions (`export default () => plugin`).
+ * Dynamically imports an `ExoprocPlugin` from a single `.ts`/`.js`/`.mjs` file,
+ * a zero-build plugin directory, a managed plugin store, or a package specifier.
+ * Supports `export default plugin`, `export const plugin = ...`, or factory
+ * functions (`export default () => plugin`).
  */
 export async function loadPluginFromSource(
   source: string,

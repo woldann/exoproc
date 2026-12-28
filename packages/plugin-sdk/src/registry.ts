@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { getExoprocCacheDir, getExoprocConfigDir } from './config.js';
+import { isHostVersionCompatible } from './host-modules.js';
 import type {
   ExoprocCliCommand,
   ExoprocCliRegistrar,
@@ -183,6 +184,15 @@ export class PluginHost {
       if (this.loaded.has(plugin.name)) {
         throw new Error(`Plugin "${plugin.name}" is already initialized.`);
       }
+      if (
+        this.hostVersion !== '0.0.0' &&
+        plugin.engines?.exoproc &&
+        !isHostVersionCompatible(this.hostVersion, plugin.engines.exoproc)
+      ) {
+        throw new Error(
+          `Plugin "${plugin.name}" requires exoproc "${plugin.engines.exoproc}", current host is "${this.hostVersion}".`,
+        );
+      }
       const returned = plugin.setup ? plugin.setup(this.context) : undefined;
       if (
         returned &&
@@ -215,6 +225,15 @@ export class PluginHost {
     for (const plugin of ordered) {
       if (this.loaded.has(plugin.name)) {
         throw new Error(`Plugin "${plugin.name}" is already initialized.`);
+      }
+      if (
+        this.hostVersion !== '0.0.0' &&
+        plugin.engines?.exoproc &&
+        !isHostVersionCompatible(this.hostVersion, plugin.engines.exoproc)
+      ) {
+        throw new Error(
+          `Plugin "${plugin.name}" requires exoproc "${plugin.engines.exoproc}", current host is "${this.hostVersion}".`,
+        );
       }
       const returned = plugin.setup
         ? await plugin.setup(this.context)

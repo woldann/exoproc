@@ -1,6 +1,18 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import type { ExoprocSdkServices } from 'exoproc/sdk';
-import type { ExoprocPlugin } from 'exoproc-plugin-sdk';
+import { createAccessor, PipeCallLoopAccessor } from 'exoproc-accessors';
+import { DetourInterceptManager } from 'exoproc-hooks';
+import { MinHook } from 'bun-minhook';
+import { defineExoprocPlugin } from 'exoproc-plugin-sdk';
+import { getThunkRegistry, installCallThunk } from 'exoproc-thunks';
+import { Process, ToolhelpSnapshot } from 'bun-winapi';
+import {
+  cmachinecode,
+  createCFunction,
+  Kernel32Impl,
+  RemoteCallableMemoryAccessor,
+  RemoteMemoryAccessor,
+  resolveAddress,
+  ToolhelpSnapshotFlag,
+} from 'bun-xffi';
 
 interface TargetProcess {
   pid: number;
@@ -8,31 +20,20 @@ interface TargetProcess {
 }
 
 async function spawnTarget(): Promise<TargetProcess> {
-  const child: ChildProcess = spawn(
-    'ping.exe',
-    ['127.0.0.1', '-n', '1000000'],
-    {
-      stdio: 'ignore',
-      windowsHide: true,
-    },
-  );
-  if (!child.pid) {
-    throw new Error('Failed to spawn ping.exe target');
-  }
+  const child = Bun.spawn(['ping.exe', '127.0.0.1', '-n', '1000000'], {
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+    windowsHide: true,
+  });
   const pid = child.pid;
-  await new Promise((r) => setTimeout(r, 1500));
+  await Bun.sleep(1500);
   return {
     pid,
     async stop() {
       if (child.exitCode === null) {
-        const exited = new Promise<void>((resolve) => {
-          child.once('exit', () => resolve());
-        });
         child.kill();
-        await Promise.race([
-          exited,
-          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-        ]);
+        await Promise.race([child.exited, Bun.sleep(2000)]);
       }
     },
   };
@@ -79,7 +80,7 @@ function createDebugCounter() {
   };
 }
 
-const benchPlugin: ExoprocPlugin = {
+const benchPlugin = defineExoprocPlugin({
   name: 'bench',
   version: '0.1.0',
   description: 'Runs Exoproc benchmarks directly against the host AOT engine.',
@@ -88,22 +89,6 @@ const benchPlugin: ExoprocPlugin = {
       name: 'bench',
       summary: 'Run Exoproc performance and memory benchmarks',
       async run(_argv, ctx) {
-        const sdk = ctx.requireService<ExoprocSdkServices>('exoproc.sdk');
-        const {
-          cmachinecode,
-          createCFunction,
-          Kernel32Impl,
-          RemoteCallableMemoryAccessor,
-          RemoteMemoryAccessor,
-          resolveAddress,
-          ToolhelpSnapshotFlag,
-        } = sdk.xffi;
-        const { Process, ToolhelpSnapshot } = sdk.winapi;
-        const { createAccessor, PipeCallLoopAccessor } = sdk.accessors;
-        const { DetourInterceptManager } = sdk.hooks;
-        const { MinHook } = sdk.minhook;
-        const { getThunkRegistry, installCallThunk } = sdk.thunks;
-
         const getRamSnapshot = (
           target: ReturnType<typeof Process.open>,
           host: ReturnType<typeof Process.current>,
@@ -206,7 +191,7 @@ const benchPlugin: ExoprocPlugin = {
             }
             const sleepTid = tidBuf.readUInt32LE(0);
             try {
-              await new Promise((r) => setTimeout(r, 25));
+              await Bun.sleep(25);
               for (let i = 0; i < 5; i++) {
                 const t0 = performance.now();
                 const h = await createAccessor(sleepTid, {
@@ -601,6 +586,6 @@ const benchPlugin: ExoprocPlugin = {
       },
     });
   },
-};
+});
 
 export default benchPlugin;

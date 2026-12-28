@@ -1,7 +1,6 @@
 import { load } from 'bun-xffi';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
-import { existsSync } from 'fs';
+import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { CapstoneDef } from 'bun-capstone-abi/def';
 import {
   getDepsCacheDir,
@@ -11,8 +10,7 @@ import {
 
 export { CapstoneDef };
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const __dirname = import.meta.dir;
 
 async function findCapstoneDll(): Promise<string> {
   // 1. Check persistent central cache (~/.cache/exoproc/deps/capstone.dll)

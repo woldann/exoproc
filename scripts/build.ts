@@ -9,23 +9,12 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join, basename } from 'node:path';
+import type { BunPlugin } from 'bun';
 import { log } from './logger.js';
 
 const ROOT_DIR = join(import.meta.dirname, '..');
 const PACKAGES_DIR = join(ROOT_DIR, 'packages');
 
-/**
- * A package's `exports` field can declare subpaths (`./cdefine`,
- * `./bun-ffi`, ...) pointing at their own `dist/*.js` file, distinct from
- * the main `dist/index.js` bundle. `bun build entryPath` alone never
- * produces those -- each needs to be its own entry point -- even though
- * another package's bundle can reference one via a plain external
- * `import ... from '<pkg>/<subpath>'` left in place by `--external` below.
- * Resolves each declared subpath's `dist/....js` back to the `src/....ts`
- * it's built from, skipping the main `"."` entry (already `entryPath`)
- * and anything unresolvable (non-string `import` condition, missing
- * source file).
- */
 function additionalExportEntries(
   pkgJson: Record<string, unknown>,
   pkgPath: string,
@@ -53,209 +42,28 @@ function additionalExportEntries(
   return entries;
 }
 
-/**
- * Builds all packages in the monorepo centrally.
- */
-async function buildAll() {
-  log.info('Generating TypeScript declaration files...');
-  // `--force`, not a plain `tsc -b`: the incremental build cache
-  // (`*.tsbuildinfo`, gitignored) only tracks source mtimes vs. its own
-  // last-known state -- it never checks whether the `.d.ts` outputs it
-  // recorded are actually still on disk. Delete `dist/` (a clean checkout,
-  // a CI cache miss on `dist/` but not on a leftover `.tsbuildinfo`, ...)
-  // while the buildinfo survives, and a plain `tsc -b` reports every
-  // project "up to date" and silently emits nothing, even though every
-  // declaration file is gone -- confirmed reproducing exactly that against
-  // Cloudflare's own build-output caching. `--force` ignores the cache
-  // and always re-emits, trading a bit of rebuild time for actually being
-  // correct.
-  const tscResult = spawnSync('bun', ['x', 'tsc', '-b', '--force'], {
-    stdio: 'inherit',
-  });
-  if (tscResult.status !== 0) {
-    log.fail('Failed to generate declaration files');
-    process.exit(1);
-  }
-
-  const findPackageDirs = (baseDir: string): string[] => {
-    const results: string[] = [];
-    for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const fullPath = join(baseDir, entry.name);
-      if (existsSync(join(fullPath, 'package.json'))) {
-        results.push(fullPath);
-      } else {
-        for (const sub of readdirSync(fullPath, { withFileTypes: true })) {
-          if (!sub.isDirectory()) continue;
-          const subPath = join(fullPath, sub.name);
-          if (existsSync(join(subPath, 'package.json'))) {
-            results.push(subPath);
-          }
+function findPackageDirs(baseDir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const fullPath = join(baseDir, entry.name);
+    if (existsSync(join(fullPath, 'package.json'))) {
+      results.push(fullPath);
+    } else {
+      for (const sub of readdirSync(fullPath, { withFileTypes: true })) {
+        if (!sub.isDirectory()) continue;
+        const subPath = join(fullPath, sub.name);
+        if (existsSync(join(subPath, 'package.json'))) {
+          results.push(subPath);
         }
       }
     }
-    return results;
-  };
-
-  const packagePaths = findPackageDirs(PACKAGES_DIR);
-
-  // Dynamically collect all package names in the workspace to mark them as external
-  const externals: string[] = [];
-  for (const pkgPath of packagePaths) {
-    const pkgJsonPath = join(pkgPath, 'package.json');
-    if (existsSync(pkgJsonPath)) {
-      try {
-        const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
-        if (pkgJson.name) {
-          externals.push(pkgJson.name);
-        }
-      } catch (err) {
-        log.warn(`Failed to parse package.json for ${pkgPath}: ${err}`);
-      }
-    }
   }
-
-  for (const pkgPath of packagePaths) {
-    const entryPath = join(pkgPath, 'src', 'index.ts');
-
-    if (!existsSync(entryPath)) continue;
-
-    // Parsed once and reused below for the package name, its additional
-    // export entries, and the LICENSE-copy check.
-    let pkgJson: Record<string, unknown> = {};
-    const pkgJsonPath = join(pkgPath, 'package.json');
-    if (existsSync(pkgJsonPath)) {
-      try {
-        pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
-      } catch (err) {
-        log.warn(`Failed to parse package.json for ${pkgPath}: ${err}`);
-      }
-    }
-    const pkgName = (pkgJson.name as string | undefined) ?? basename(pkgPath);
-
-    log.info(`Building ${pkgName}...`);
-
-    // Standalone worker entry points (e.g. `waiter-worker.ts`) get their own
-    // bundle, built alongside the main entry in the same invocation, so each
-    // is fully self-contained and independently loadable via `new Worker(...)`
-    // -- the main bundle only ever references them by relative URL at
-    // runtime, never imports them, so `bun build` wouldn't otherwise know
-    // they're reachable.
-    const srcDir = join(pkgPath, 'src');
-    const workerEntries = readdirSync(srcDir).filter((f) =>
-      f.endsWith('-worker.ts'),
-    );
-
-    const entriesToBuild = [
-      entryPath,
-      ...workerEntries.map((f) => join(srcDir, f)),
-      ...additionalExportEntries(pkgJson, pkgPath),
-    ];
-
-    for (const entry of entriesToBuild) {
-      const buildArgs = [
-        'build',
-        entry,
-        '--root',
-        srcDir,
-        '--outdir',
-        join(pkgPath, 'dist'),
-        '--target',
-        'bun',
-        '--sourcemap=none',
-      ];
-
-      const isStandaloneFlag =
-        process.argv.includes('--bundle') ||
-        process.argv.includes('--standalone') ||
-        process.env.STANDALONE_BUNDLE === '1';
-
-      const isWorkerEntry = workerEntries.some(
-        (f) => join(srcDir, f) === entry,
-      );
-      const isSelfContained =
-        isWorkerEntry || (isStandaloneFlag && basename(pkgPath) === 'exoproc');
-
-      if (isSelfContained) {
-        // Self-contained bundle for standalone workers and single-file execution.
-        if (isWorkerEntry) {
-          buildArgs.push('--tsconfig-raw={"compilerOptions":{}}');
-        }
-      } else {
-        buildArgs.push('--external', '*');
-      }
-
-      const result = spawnSync(process.execPath, buildArgs, {
-        stdio: 'inherit',
-      });
-
-      if (result.status !== 0) {
-        log.fail(`Failed to build ${entry} in ${pkgName}`);
-        process.exit(1);
-      }
-    }
-
-    // Each package's `files` array ships its own LICENSE copy -- keep that
-    // promise true by copying the root LICENSE alongside its build output.
-    if (Array.isArray(pkgJson.files) && pkgJson.files.includes('LICENSE')) {
-      copyFileSync(join(ROOT_DIR, 'LICENSE'), join(pkgPath, 'LICENSE'));
-    }
-  }
-
-  // Remove any stale .js.map files across packages (bundled outputs don't use them)
-  function removeJsMaps(dir: string) {
-    if (!existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules') removeJsMaps(full);
-      } else if (entry.name.endsWith('.js.map')) {
-        try {
-          unlinkSync(full);
-        } catch {}
-      }
-    }
-  }
-  removeJsMaps(PACKAGES_DIR);
-
-  buildTests(packagePaths);
-
-  log.info('All packages and test bundles built successfully.');
+  return results;
 }
 
-/**
- * Compiles all test suites into tests/dist/ for fast, pre-bundled test execution.
- */
-function buildTests(packagePaths: string[]) {
-  const TESTS_DIR = join(ROOT_DIR, 'tests');
-  const DIST_TESTS_DIR = join(TESTS_DIR, 'dist');
-
-  if (!existsSync(TESTS_DIR)) return;
-
-  log.info('Building test suites into tests/dist/...');
-
-  function copyFixtures(srcDir: string, destDir: string) {
-    if (!existsSync(srcDir)) return;
-    const entries = readdirSync(srcDir, { withFileTypes: true });
-    for (const entry of entries) {
-      const srcPath = join(srcDir, entry.name);
-      const destPath = join(destDir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'fixtures') {
-          mkdirSync(destPath, { recursive: true });
-          cpSync(srcPath, destPath, { recursive: true });
-        } else if (entry.name !== 'dist' && entry.name !== 'node_modules') {
-          copyFixtures(srcPath, destPath);
-        }
-      }
-    }
-  }
-
-  copyFixtures(TESTS_DIR, DIST_TESTS_DIR);
-
-  // Map every workspace package to its built `dist/` entry so tests never
-  // bundle both `src/` and `dist/` copies of the same module (splitting singletons).
-  const distPaths: Record<string, string[]> = {};
+function buildWorkspaceDistMap(packagePaths: string[]): Map<string, string> {
+  const map = new Map<string, string>();
   for (const pkgPath of packagePaths) {
     const pkgJsonPath = join(pkgPath, 'package.json');
     if (!existsSync(pkgJsonPath)) continue;
@@ -263,7 +71,7 @@ function buildTests(packagePaths: string[]) {
     const pkgName = pkgJson.name as string | undefined;
     if (!pkgName) continue;
     const mainRel = (pkgJson.main as string | undefined) ?? './dist/index.js';
-    distPaths[pkgName] = [join(pkgPath, mainRel)];
+    map.set(pkgName, join(pkgPath, mainRel));
     const exportsField = pkgJson.exports as Record<string, unknown> | undefined;
     if (exportsField && typeof exportsField === 'object') {
       for (const [sub, target] of Object.entries(exportsField)) {
@@ -276,31 +84,177 @@ function buildTests(packagePaths: string[]) {
                 (target as Record<string, string>).default)
               : undefined;
         if (imp) {
-          distPaths[`${pkgName}${sub.slice(1)}`] = [join(pkgPath, imp)];
+          map.set(`${pkgName}${sub.slice(1)}`, join(pkgPath, imp));
         }
       }
     }
   }
-  const testTsconfigRaw = JSON.stringify({
-    compilerOptions: { paths: distPaths },
-  });
+  return map;
+}
 
-  // Bundle setup.ts
+function createWorkspaceDistPlugin(distMap: Map<string, string>): BunPlugin {
+  return {
+    name: 'workspace-dist-resolver',
+    setup(build) {
+      build.onResolve({ filter: /^[^./]/ }, (args) => {
+        const resolved = distMap.get(args.path);
+        if (resolved) {
+          return { path: resolved };
+        }
+        return undefined;
+      });
+    },
+  };
+}
+
+function logBuildFailure(
+  label: string,
+  logs: Array<BuildMessage | ResolveMessage>,
+) {
+  log.fail(`Failed to build ${label}`);
+  for (const entry of logs) {
+    console.error(entry);
+  }
+  process.exit(1);
+}
+
+/**
+ * Builds all packages and test bundles in-process using programmatic `Bun.build`.
+ */
+async function buildAll() {
+  log.info('Generating TypeScript declaration files...');
+  const tscResult = spawnSync('bun', ['x', 'tsc', '-b', '--force'], {
+    stdio: 'inherit',
+  });
+  if (tscResult.status !== 0) {
+    log.fail('Failed to generate declaration files');
+    process.exit(1);
+  }
+
+  const packagePaths = findPackageDirs(PACKAGES_DIR);
+  const distPlugin = createWorkspaceDistPlugin(
+    buildWorkspaceDistMap(packagePaths),
+  );
+  const isStandaloneFlag =
+    process.argv.includes('--bundle') ||
+    process.argv.includes('--standalone') ||
+    process.env.STANDALONE_BUNDLE === '1';
+
+  for (const pkgPath of packagePaths) {
+    const entryPath = join(pkgPath, 'src', 'index.ts');
+    if (!existsSync(entryPath)) continue;
+
+    let pkgJson: Record<string, unknown> = {};
+    const pkgJsonPath = join(pkgPath, 'package.json');
+    if (existsSync(pkgJsonPath)) {
+      try {
+        pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+      } catch (err) {
+        log.warn(`Failed to parse package.json for ${pkgPath}: ${err}`);
+      }
+    }
+    const pkgName = (pkgJson.name as string | undefined) ?? basename(pkgPath);
+    log.info(`Building ${pkgName}...`);
+
+    const srcDir = join(pkgPath, 'src');
+    const workerEntries = readdirSync(srcDir)
+      .filter((f) => f.endsWith('-worker.ts'))
+      .map((f) => join(srcDir, f));
+    const regularEntries = [
+      entryPath,
+      ...additionalExportEntries(pkgJson, pkgPath),
+    ];
+    const outdir = join(pkgPath, 'dist');
+    const selfContainedMain =
+      isStandaloneFlag && basename(pkgPath) === 'exoproc';
+
+    if (regularEntries.length > 0) {
+      const res = await Bun.build({
+        entrypoints: regularEntries,
+        root: srcDir,
+        outdir,
+        target: 'bun',
+        sourcemap: 'none',
+        external: selfContainedMain ? undefined : ['*'],
+      });
+      if (!res.success) {
+        logBuildFailure(pkgName, res.logs);
+      }
+    }
+
+    for (const workerEntry of workerEntries) {
+      const res = await Bun.build({
+        entrypoints: [workerEntry],
+        root: srcDir,
+        outdir,
+        target: 'bun',
+        sourcemap: 'none',
+        plugins: [distPlugin],
+      });
+      if (!res.success) {
+        logBuildFailure(`${pkgName} (${basename(workerEntry)})`, res.logs);
+      }
+    }
+
+    if (Array.isArray(pkgJson.files) && pkgJson.files.includes('LICENSE')) {
+      copyFileSync(join(ROOT_DIR, 'LICENSE'), join(pkgPath, 'LICENSE'));
+    }
+  }
+
+  for (const rel of new Bun.Glob('**/*.js.map').scanSync({
+    cwd: PACKAGES_DIR,
+  })) {
+    if (rel.includes('node_modules/')) continue;
+    try {
+      unlinkSync(join(PACKAGES_DIR, rel));
+    } catch {}
+  }
+
+  await buildTests(distPlugin);
+
+  log.info('All packages and test bundles built successfully.');
+}
+
+/**
+ * Compiles all test suites into tests/dist/ in-process via `Bun.build` +
+ * a workspace dist resolver `BunPlugin` (never duplicates `src/` alongside `dist/`).
+ */
+async function buildTests(distPlugin: BunPlugin) {
+  const TESTS_DIR = join(ROOT_DIR, 'tests');
+  const DIST_TESTS_DIR = join(TESTS_DIR, 'dist');
+  if (!existsSync(TESTS_DIR)) return;
+
+  log.info('Building test suites into tests/dist/...');
+
+  function copyFixtures(srcDir: string, destDir: string) {
+    for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+      const srcPath = join(srcDir, entry.name);
+      const destPath = join(destDir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'fixtures') {
+          mkdirSync(destPath, { recursive: true });
+          cpSync(srcPath, destPath, { recursive: true });
+        } else if (entry.name !== 'dist' && entry.name !== 'node_modules') {
+          copyFixtures(srcPath, destPath);
+        }
+      }
+    }
+  }
+  copyFixtures(TESTS_DIR, DIST_TESTS_DIR);
+
   const setupPath = join(TESTS_DIR, 'setup.ts');
   if (existsSync(setupPath)) {
-    spawnSync(
-      'bun',
-      [
-        'build',
-        setupPath,
-        '--outfile',
-        join(DIST_TESTS_DIR, 'setup.js'),
-        '--target',
-        'bun',
-        `--tsconfig-raw=${testTsconfigRaw}`,
-      ],
-      { stdio: 'inherit' },
-    );
+    const res = await Bun.build({
+      entrypoints: [setupPath],
+      root: TESTS_DIR,
+      outdir: DIST_TESTS_DIR,
+      target: 'bun',
+      sourcemap: 'none',
+      plugins: [distPlugin],
+    });
+    if (!res.success) {
+      logBuildFailure('tests/setup.ts', res.logs);
+    }
   }
 
   const testFiles = Array.from(
@@ -308,25 +262,19 @@ function buildTests(packagePaths: string[]) {
   )
     .filter((rel) => !rel.startsWith('dist/') && !rel.includes('node_modules/'))
     .map((rel) => join(TESTS_DIR, rel));
-  for (const testFile of testFiles) {
-    const relPath = testFile
-      .slice(TESTS_DIR.length + 1)
-      .replace(/\.ts$/, '.js');
-    const outPath = join(DIST_TESTS_DIR, relPath);
 
-    spawnSync(
-      'bun',
-      [
-        'build',
-        testFile,
-        '--outfile',
-        outPath,
-        '--target',
-        'bun',
-        `--tsconfig-raw=${testTsconfigRaw}`,
-      ],
-      { stdio: 'inherit' },
-    );
+  if (testFiles.length > 0) {
+    const res = await Bun.build({
+      entrypoints: testFiles,
+      root: TESTS_DIR,
+      outdir: DIST_TESTS_DIR,
+      target: 'bun',
+      sourcemap: 'none',
+      plugins: [distPlugin],
+    });
+    if (!res.success) {
+      logBuildFailure('test suites', res.logs);
+    }
   }
 }
 

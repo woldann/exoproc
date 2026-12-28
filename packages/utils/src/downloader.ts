@@ -6,7 +6,6 @@ import {
   readdirSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getCacheDir } from './cache.js';
 
@@ -74,7 +73,9 @@ export function computeHash(
   filePath: string,
   algorithm: 'sha1' | 'sha256' = 'sha1',
 ): string {
-  return createHash(algorithm).update(readFileSync(filePath)).digest('hex');
+  return new Bun.CryptoHasher(algorithm)
+    .update(readFileSync(filePath))
+    .digest('hex');
 }
 
 export function verifyChecksum(
@@ -317,11 +318,13 @@ export async function downloadAndExtractArchive(
     );
   }
   const bytes = new Uint8Array(await res.arrayBuffer());
-  const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+  const actualSha256 = new Bun.CryptoHasher('sha256')
+    .update(bytes)
+    .digest('hex');
 
   if (
     options.sha1 &&
-    createHash('sha1').update(bytes).digest('hex') !==
+    new Bun.CryptoHasher('sha1').update(bytes).digest('hex') !==
       options.sha1.trim().toLowerCase()
   ) {
     throw new Error(`SHA-1 mismatch for "${url}"`);

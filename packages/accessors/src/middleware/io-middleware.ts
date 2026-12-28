@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -165,7 +164,7 @@ export class FileTransferReadAccessor extends MsvcrtDependentMiddlewareAccessor 
     await super.onInit();
     this.tempFilePath = path.join(
       os.tmpdir(),
-      `exoproc-read-${randomUUID()}.tmp`,
+      `exoproc-read-${crypto.randomUUID()}.tmp`,
     );
   }
 
@@ -268,7 +267,7 @@ export class FileTransferWriteAccessor extends MsvcrtDependentMiddlewareAccessor
     await super.onInit();
     this.tempFilePath = path.join(
       os.tmpdir(),
-      `exoproc-write-${randomUUID()}.tmp`,
+      `exoproc-write-${crypto.randomUUID()}.tmp`,
     );
   }
 

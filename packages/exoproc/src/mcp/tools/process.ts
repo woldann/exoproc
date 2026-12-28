@@ -1,4 +1,3 @@
-import { exec, spawn } from 'node:child_process';
 import { ToolhelpSnapshot } from 'bun-winapi';
 import { ToolhelpSnapshotFlag } from 'bun-xffi';
 
@@ -74,22 +73,28 @@ export async function spawnProcess(
 
   const detached = options.detached ?? true;
   const needsShell = /[|&><;]/.test(cmd);
-  let spawnCmd = cmd;
-  let spawnArgs = options.args ?? [];
-  if (!needsShell && spawnArgs.length === 0 && /\s/.test(cmd)) {
+  let argv: string[];
+  if (needsShell) {
+    argv =
+      process.platform === 'win32'
+        ? ['cmd.exe', '/d', '/s', '/c', cmd]
+        : ['/bin/sh', '-c', cmd];
+  } else if ((options.args ?? []).length === 0 && /\s/.test(cmd)) {
     const parts = cmd.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [cmd];
-    spawnCmd = parts[0]!.replace(/^["']|["']$/g, '');
-    spawnArgs = parts.slice(1).map((a) => a.replace(/^["']|["']$/g, ''));
+    argv = parts.map((a) => a.replace(/^["']|["']$/g, ''));
+  } else {
+    argv = [cmd, ...(options.args ?? [])];
   }
 
-  const child = spawn(spawnCmd, spawnArgs, {
-    detached,
+  const child = Bun.spawn(argv, {
     cwd: options.cwd,
-    stdio: detached ? 'ignore' : 'pipe',
-    shell: needsShell,
+    stdout: detached ? 'ignore' : 'pipe',
+    stderr: detached ? 'ignore' : 'pipe',
+    stdin: 'ignore',
+    detached,
   });
 
-  if (detached && child.unref) {
+  if (detached) {
     child.unref();
   }
 
@@ -103,7 +108,7 @@ export async function spawnProcess(
 
   if (baseNoExe && baseNoExe !== 'cmd') {
     for (let attempt = 0; attempt < 8; attempt++) {
-      await new Promise((r) => setTimeout(r, 80));
+      await Bun.sleep(80);
       const afterProcs = await listProcesses().catch(() => [] as ProcessItem[]);
       const newMatch = afterProcs.find((p) => {
         if (beforePids.has(p.pid)) return false;
@@ -137,25 +142,42 @@ export async function spawnProcess(
 export async function executeCommand(
   options: ExecuteCommandOptions,
 ): Promise<ExecuteCommandResult> {
-  return new Promise((resolve) => {
-    exec(
-      options.command,
-      {
-        timeout: options.timeoutMs ?? 15000,
-        cwd: options.cwd,
-      },
-      (error, stdout, stderr) => {
-        resolve({
-          success: !error,
-          stdout: stdout.toString(),
-          stderr: stderr.toString(),
-          exitCode: error
-            ? typeof error.code === 'number'
-              ? error.code
-              : 1
-            : 0,
-        });
-      },
-    );
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const shellArgv =
+    process.platform === 'win32'
+      ? ['cmd.exe', '/d', '/s', '/c', options.command]
+      : ['/bin/sh', '-c', options.command];
+
+  const proc = Bun.spawn(shellArgv, {
+    cwd: options.cwd,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    stdin: 'ignore',
   });
+
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      proc.kill();
+    } catch {}
+  }, timeoutMs);
+
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return {
+      success: !timedOut && exitCode === 0,
+      stdout,
+      stderr: timedOut
+        ? `${stderr}${stderr ? '\n' : ''}Command timed out after ${timeoutMs}ms`
+        : stderr,
+      exitCode: timedOut ? 1 : exitCode,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

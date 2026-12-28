@@ -24,9 +24,10 @@ function toPascalCase(id: string): string {
 }
 
 /**
- * Scaffolds a ready-to-bundle Exoproc plugin directory (source, `skills/`,
- * `package.json`, `scripts/build.ts`, and `README.md`) so developers can go
- * from zero to `exoproc plugin add <dir>` in seconds.
+ * Scaffolds a zero-build Exoproc TypeScript plugin directory (`src/index.ts`,
+ * optional `skills/`, `package.json`, and `README.md`). Because Exoproc registers
+ * host modules via `Bun.plugin`, plugins run directly from `.ts` with zero
+ * build step and zero `node_modules`.
  */
 export function scaffoldPlugin(
   options: ScaffoldPluginOptions,
@@ -56,7 +57,6 @@ export function scaffoldPlugin(
   }
 
   mkdirSync(join(dir, 'src'), { recursive: true });
-  mkdirSync(join(dir, 'scripts'), { recursive: true });
   if (includeSkill) {
     mkdirSync(join(dir, 'skills', name), { recursive: true });
   }
@@ -76,24 +76,12 @@ export function scaffoldPlugin(
         version: '0.1.0',
         description,
         type: 'module',
-        main: './dist/index.js',
+        main: './src/index.ts',
         exports: {
-          '.': {
-            types: './dist/index.d.ts',
-            import: './dist/index.js',
-          },
+          '.': './src/index.ts',
         },
         engines: {
           bun: '>=1.5.0',
-        },
-        scripts: {
-          build: 'bun run scripts/build.ts',
-        },
-        dependencies: {
-          zod: '^3.24.1',
-        },
-        devDependencies: {
-          'exoproc-plugin-sdk': '^0.1.0',
         },
         ...(requires.length
           ? {
@@ -115,8 +103,7 @@ export function scaffoldPlugin(
 
   write(
     'src/index.ts',
-    `import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+    `import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { defineExoprocPlugin, type ExoprocPlugin } from 'exoproc-plugin-sdk';
 
@@ -129,7 +116,7 @@ export function create${pascal}Plugin(): ExoprocPlugin<${pascal}PluginApi> {
     name: ${JSON.stringify(name)},
     version: '0.1.0',
     description: ${JSON.stringify(description)},
-${requires.length ? `    requires: ${JSON.stringify(requires)},\n` : ''}${includeSkill ? `    skillsDir: resolve(join(dirname(fileURLToPath(import.meta.url)), '../skills')),\n` : ''}    setup() {
+${requires.length ? `    requires: ${JSON.stringify(requires)},\n` : ''}${includeSkill ? `    skillsDir: resolve(join(import.meta.dir, '../skills')),\n` : ''}    setup() {
       return { ping: () => '${name}:ok' };
     },
     registerMcp(mcp) {
@@ -158,32 +145,6 @@ export default create${pascal}Plugin;
 `,
   );
 
-  write(
-    'scripts/build.ts',
-    `import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-
-const ROOT = resolve(import.meta.dirname, '..');
-const OUT = join(ROOT, 'dist');
-mkdirSync(OUT, { recursive: true });
-
-const res = await Bun.build({
-  entrypoints: [join(ROOT, 'src', 'index.ts')],
-  outdir: OUT,
-  target: 'bun',
-  format: 'esm',
-  sourcemap: 'none',
-  external: ['bun:ffi'],
-});
-
-if (!res.success) {
-  for (const log of res.logs) console.error(log);
-  process.exit(1);
-}
-console.log('Built', res.outputs.map((o) => o.path).join(', '));
-`,
-  );
-
   if (includeSkill) {
     write(
       `skills/${name}/SKILL.md`,
@@ -205,11 +166,13 @@ Use \`${name.replace(/-/g, '_')}_ping\` to verify this plugin is loaded.
 
 ${description}
 
+Zero-build plugin powered by Bun and Exoproc's \`Bun.plugin\` host module registry.
+No \`bun install\` or build step required — \`zod\`, \`exoproc-plugin-sdk\`, \`bun-winapi\`,
+\`bun-xffi\`, and other engine modules are injected directly from the host binary.
+
 ## Development
 
 \`\`\`bash
-bun install
-bun run build
 exoproc plugin add .
 exoproc plugin doctor
 exoproc setup --skill-only

@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { SUPPORTED_CLIENTS } from './clients.js';
+import { ensureExoprocHostModules } from '../host-modules.js';
 import { updateClientConfig, isClientConfigured } from './config-writer.js';
 import {
   loadConfiguredPlugins,
@@ -68,11 +68,7 @@ function resolveBunCommand(
     return defaultBun;
   }
 
-  const check = spawnSync('bun', ['--version'], {
-    stdio: 'ignore',
-    timeout: 3000,
-  });
-  return check.status === 0 ? 'bun' : null;
+  return Bun.which('bun');
 }
 
 export function createSetupContext(options?: {
@@ -143,6 +139,7 @@ async function collectConfiguredPluginSkills(
 ): Promise<DiscoveredSkill[]> {
   const entries = resolveConfiguredPlugins({ cwd });
   if (entries.length === 0) return [];
+  ensureExoprocHostModules();
   const skillDirs: string[] = [];
   const loaded = await loadConfiguredPlugins(entries, { cwd }).catch(
     () => null,

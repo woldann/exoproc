@@ -10,6 +10,7 @@ import {
 } from 'exoproc-plugin-sdk';
 import pkg from '../../package.json' with { type: 'json' };
 import { createSdkServices } from '../sdk.js';
+import { ensureExoprocHostModules } from '../host-modules.js';
 import * as compileTools from './tools/compile.js';
 import * as desktopTools from './tools/desktop.js';
 import * as executionTools from './tools/execution.js';
@@ -801,6 +802,7 @@ export async function createMcpServerAsync(
     cwd?: string;
   } = {},
 ): Promise<{ server: McpServer; host: PluginHost }> {
+  ensureExoprocHostModules();
   const host = new PluginHost({
     hostVersion: pkg.version,
     services: {

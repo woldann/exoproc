@@ -13,7 +13,6 @@ import {
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
 import { mapFFITypeToC, mapToBunFFIType } from './types.js';
 import { type CImportLibrary } from './cimport.js';
 import {
@@ -290,7 +289,7 @@ int ${name}_len() { return (int)((char*)${name}_end - (char*)${name}); }
   // 2. Compile all functions at once using a temporary file
   const tmpFile = join(
     tmpdir(),
-    `xffi-jit-${randomBytes(8).toString('hex')}.c`,
+    `xffi-jit-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}.c`,
   );
   writeFileSync(tmpFile, fullSource.join('\n\n'));
 

@@ -5,6 +5,7 @@ import { listWindows, takeScreenshot } from '../mcp/tools/desktop.js';
 import { executeCode, executeLocalCode } from '../mcp/tools/execution.js';
 import { listProcesses } from '../mcp/tools/process.js';
 import { closeAccessor, openAccessor } from '../mcp/tools/session.js';
+import { ensureExoprocHostModules } from '../host-modules.js';
 
 export interface ScreenshotCliOptions {
   outputPath?: string;
@@ -99,6 +100,7 @@ export async function commandRun(scriptPath: string): Promise<void> {
     console.error(`Script not found: ${absPath}`);
     process.exit(1);
   }
+  ensureExoprocHostModules();
   const res = await executeLocalCode({ code: readFileSync(absPath, 'utf8') });
   printExecResult(res);
   if (!res.success) {
@@ -108,6 +110,7 @@ export async function commandRun(scriptPath: string): Promise<void> {
 }
 
 export async function commandExec(options: ExecCliOptions): Promise<void> {
+  ensureExoprocHostModules();
   if (!options.pid) {
     printExecResult(
       await executeLocalCode({ code: options.code }),

@@ -91,6 +91,11 @@ export interface ExoprocPlugin<TApi = unknown> {
   instructions?: string[];
   /** Optional directory containing `SKILL.md` folders for `exoproc setup`. */
   skillsDir?: string;
+  /** Optional semver range restricting compatible Exoproc host versions (checked via `Bun.semver`). */
+  engines?: {
+    exoproc?: string;
+    bun?: string;
+  };
   /** Optional typed runtime API exposed to dependent plugins via `ctx.requirePlugin(name)`. */
   api?: TApi;
   /** Called once in dependency order before MCP/CLI registration. Can return or override `api`. */
@@ -153,6 +158,8 @@ export interface PluginPackageManifest {
   exoproc?: {
     /** Map of required plugin name -> installable package/git source. */
     dependencies?: Record<string, string>;
+    /** Optional semver range restricting compatible Exoproc host versions. */
+    compatibility?: string;
   };
 }
 

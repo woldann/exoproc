@@ -1,6 +1,4 @@
 #!/usr/bin/env bun
-import { realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import {
   intro,
   outro,
@@ -37,6 +35,7 @@ import { commandPlugin } from './commands/plugin.js';
 import { main as runMcp } from './mcp/index.js';
 import { createCoreServices } from './mcp/server.js';
 import { createSdkServices } from './sdk.js';
+import { ensureExoprocHostModules } from './host-modules.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const VERSION = pkg.version;
@@ -454,6 +453,7 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
   // Dispatch plugin-registered CLI commands dynamically
   const entries = resolveConfiguredPlugins();
   if (entries.length > 0) {
+    ensureExoprocHostModules();
     const loaded = await loadConfiguredPlugins(entries);
     const host = new PluginHost({
       hostVersion: VERSION,
@@ -491,19 +491,7 @@ export async function cli(
   await runCli(args);
 }
 
-function isMainModule(): boolean {
-  if ((import.meta as any).main) return true;
-  if (!process.argv[1]) return false;
-  try {
-    return (
-      import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
-    );
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
+if (import.meta.main) {
   cli().catch((err) => {
     console.error('Exoproc CLI error:', err);
     process.exit(1);

@@ -6,9 +6,9 @@ import {
 } from 'exoproc-hooks';
 import type * as Native from 'bun-winapi';
 import {
+  compileScript,
   createCFunction,
   normalizeType,
-  resolveScope,
   type CTypeOrString,
   type HostAccessor,
   type IMemoryAccessor,
@@ -317,11 +317,6 @@ export function listHooks(): {
   return { hooks };
 }
 
-const AsyncFunction = Object.getPrototypeOf(async function () {})
-  .constructor as new (
-  ...args: string[]
-) => (...values: unknown[]) => Promise<unknown>;
-
 /**
  * Returns `true` when `handler` clearly identifies a native detour target
  * (hex/decimal address, `"module!Export"`, or an exact `win32-abi` symbol)
@@ -458,49 +453,19 @@ export async function installHook(options: InstallHookOptions): Promise<{
   let handlerFn: ActiveJsHookRecord['handler'] | undefined;
   if (rawHandler) {
     const state: Record<string, unknown> = {};
-    const reserved = new Set([
-      'args',
-      'tid',
-      'hookId',
-      'memory',
-      'callOriginal',
-      'state',
-    ]);
-    const templateScope = resolveScope(mem, { globals: { state } });
-    const scopeNames = Object.keys(templateScope).filter(
-      (k) => !reserved.has(k),
-    );
-    const compiled = new AsyncFunction(
-      'args',
-      'tid',
-      'hookId',
-      'memory',
-      'callOriginal',
-      'state',
-      ...scopeNames,
-      rawHandler,
-    );
-    const perAccessorValues = new WeakMap<object, unknown[]>();
-    handlerFn = async (ctx) => {
-      const memKey = ctx.memory as object;
-      let scopeValues = perAccessorValues.get(memKey);
-      if (!scopeValues) {
-        const boundScope = resolveScope(memKey as IMemoryAccessor, {
-          globals: { state },
-        }) as Record<string, unknown>;
-        scopeValues = scopeNames.map((name) => boundScope[name]);
-        perAccessorValues.set(memKey, scopeValues);
-      }
-      return await compiled(
+    const compiled = compileScript(mem, rawHandler, {
+      params: ['args', 'tid', 'hookId', 'memory', 'callOriginal', 'state'],
+    });
+    handlerFn = (ctx) =>
+      compiled(
+        ctx.memory as IMemoryAccessor,
         ctx.args,
         ctx.tid,
         ctx.hookId,
         ctx.memory,
         ctx.callOriginal,
         state,
-        ...scopeValues,
       );
-    };
   }
   const targetFn = createCFunction(
     target,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   runOn,
   execute,
+  compileScript,
   createScope,
   Win32,
   win32Symbols,
@@ -268,5 +269,58 @@ describe('xffi runner and ambient Win32 symbols', () => {
     assert.equal(res.hasFindWindowEx, true);
     assert.equal(res.hasSetWindowText, true);
     assert.equal(res.hwndCast, 0x10062);
+  });
+
+  it('supports real ES module imports with isolated per-call exoproc:win32 scopes', async () => {
+    const mockA = createMockAccessor();
+    const mockB = createMockAccessor();
+    const [resA, resB] = await Promise.all([
+      execute<{ tag: string; ret: bigint }>(
+        mockA.acc,
+        `
+          import { VirtualAlloc } from 'exoproc:win32';
+          const ret = await VirtualAlloc(0, 0x100, 0x3000, 0x40);
+          return { tag: tagValue, ret };
+        `,
+        { globals: { tagValue: 'A' } },
+      ),
+      execute<{ tag: string; ret: bigint }>(
+        mockB.acc,
+        `
+          import { VirtualAlloc } from 'exoproc:scope';
+          const ret = await VirtualAlloc(0, 0x200, 0x3000, 0x40);
+          return { tag: tagValue, ret };
+        `,
+        { globals: { tagValue: 'B' } },
+      ),
+    ]);
+
+    assert.equal(resA.tag, 'A');
+    assert.equal(resB.tag, 'B');
+    assert.equal(resA.ret, 0x1234n);
+    assert.equal(resB.ret, 0x1234n);
+    assert.equal(mockA.calls.length, 1);
+    assert.equal(mockA.calls[0]?.args[1], 0x100);
+    assert.equal(mockB.calls.length, 1);
+    assert.equal(mockB.calls[0]?.args[1], 0x200);
+  });
+
+  it('compiles reusable TS handlers once with compileScript and caches per-accessor scopes', async () => {
+    const mockA = createMockAccessor();
+    const mockB = createMockAccessor();
+    const compiled = compileScript<number>(
+      mockA.acc,
+      `
+        const x: number = Number(delta);
+        const r: bigint = await VirtualAlloc(0, x, 0x3000, 0x40);
+        return Number(r) + x;
+      `,
+      { params: ['delta'] },
+    );
+
+    assert.equal(await compiled(mockA.acc, 10), 0x1234 + 10);
+    assert.equal(await compiled(mockB.acc, 20), 0x1234 + 20);
+    assert.equal(mockA.calls[0]?.args[1], 10);
+    assert.equal(mockB.calls[0]?.args[1], 20);
   });
 });

@@ -157,6 +157,7 @@ export function inferPluginName(source: string): string {
   const trimmed = source.trim().replace(/[\\/]+$/, '');
   const base = trimmed.split(/[\\/]/).pop() || trimmed;
   return base
+    .replace(/\.(?:[cm]?ts|[cm]?js)$/i, '')
     .replace(/^@[^/]+\//, '')
     .replace(/^exoproc-plugin-/, '')
     .replace(/^exoproc-/, '');
