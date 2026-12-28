@@ -1,6 +1,6 @@
 {
   "name": "bun-capstone",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "TypeScript/FFI bindings for the Capstone disassembly engine with full OOP support",
   "main": "./dist/index.js",
   "exports": {
@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "bun-capstone-abi": "^0.7.1",
-    "bun-xffi": "^0.8.1",
-    "exoproc-utils": "^0.8.1"
+    "bun-xffi": "^0.9.0",
+    "exoproc-utils": "^0.9.0"
   }
 }

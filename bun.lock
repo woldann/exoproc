@@ -15,14 +15,14 @@
     },
     "packages/accessors": {
       "name": "exoproc-accessors",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "dependencies": {
         "bun-nshm": "^0.7.1",
         "bun-nthread": "^0.8.2",
         "bun-winapi": "^0.8.2",
-        "bun-xffi": "^0.8.2",
+        "bun-xffi": "^0.9.0",
         "exoproc-thunks": "^0.1.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -36,45 +36,45 @@
       "name": "bun-capstone-abi",
       "version": "0.7.1",
       "dependencies": {
-        "bun-xffi": "^0.8.1",
+        "bun-xffi": "^0.9.0",
       },
     },
     "packages/capstone/core": {
       "name": "bun-capstone",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "dependencies": {
         "bun-capstone-abi": "^0.7.1",
-        "bun-xffi": "^0.8.1",
-        "exoproc-utils": "^0.8.1",
+        "bun-xffi": "^0.9.0",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/dummy": {
       "name": "exoproc-dummy",
       "version": "0.7.1",
       "dependencies": {
-        "bun-xffi": "^0.8.2",
+        "bun-xffi": "^0.9.0",
       },
     },
     "packages/exoproc": {
       "name": "exoproc",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "bin": {
         "exoproc": "dist/cli.js",
       },
       "dependencies": {
         "@clack/prompts": "^1.8.1",
         "@modelcontextprotocol/sdk": "^1.32.1",
-        "bun-capstone": "^0.7.1",
+        "bun-capstone": "^0.7.2",
         "bun-minhook": "^0.7.2",
         "bun-nthread": "^0.8.2",
         "bun-winapi": "^0.8.2",
-        "bun-xffi": "^0.8.2",
-        "exoproc-accessors": "^0.8.2",
+        "bun-xffi": "^0.9.0",
+        "exoproc-accessors": "^0.9.0",
         "exoproc-asm": "^0.7.1",
-        "exoproc-hooks": "^0.1.1",
-        "exoproc-plugin-sdk": "^0.2.1",
+        "exoproc-hooks": "^0.2.0",
+        "exoproc-plugin-sdk": "^0.3.0",
         "exoproc-thunks": "^0.1.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
         "picocolors": "^1.1.1",
         "win32-abi": "^0.7.3",
         "zod": "^3.24.1",
@@ -82,13 +82,13 @@
     },
     "packages/hooks": {
       "name": "exoproc-hooks",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "bun-winapi": "^0.8.2",
-        "bun-xffi": "^0.8.2",
-        "exoproc-accessors": "^0.8.2",
+        "bun-xffi": "^0.9.0",
+        "exoproc-accessors": "^0.9.0",
         "exoproc-thunks": "^0.1.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -98,20 +98,20 @@
       "name": "bun-minhook",
       "version": "0.7.2",
       "dependencies": {
-        "bun-capstone": "^0.7.1",
+        "bun-capstone": "^0.7.2",
         "bun-winapi": "^0.8.2",
-        "bun-xffi": "^0.8.2",
+        "bun-xffi": "^0.9.0",
         "exoproc-thunks": "^0.1.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/nshm": {
       "name": "bun-nshm",
       "version": "0.7.1",
       "dependencies": {
-        "bun-xffi": "^0.8.1",
+        "bun-xffi": "^0.9.0",
         "exoproc-dummy": "^0.7.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/nthread": {
@@ -119,16 +119,16 @@
       "version": "0.8.2",
       "dependencies": {
         "bun-winapi": "^0.8.2",
-        "bun-xffi": "^0.8.2",
+        "bun-xffi": "^0.9.0",
         "exoproc-thunks": "^0.1.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/plugin-sdk": {
       "name": "exoproc-plugin-sdk",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "dependencies": {
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
         "zod": "^3.24.1",
       },
     },
@@ -136,14 +136,14 @@
       "name": "exoproc-thunks",
       "version": "0.1.1",
       "dependencies": {
-        "bun-xffi": "^0.8.2",
+        "bun-xffi": "^0.9.0",
         "exoproc-asm": "^0.7.1",
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/utils": {
       "name": "exoproc-utils",
-      "version": "0.8.1",
+      "version": "0.9.0",
       "bin": {
         "exoproc-deps": "dist/cli.js",
       },
@@ -159,15 +159,15 @@
       "name": "bun-winapi",
       "version": "0.8.2",
       "dependencies": {
-        "bun-xffi": "^0.8.2",
-        "exoproc-utils": "^0.8.1",
+        "bun-xffi": "^0.9.0",
+        "exoproc-utils": "^0.9.0",
       },
     },
     "packages/xffi": {
       "name": "bun-xffi",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "dependencies": {
-        "exoproc-utils": "^0.8.1",
+        "exoproc-utils": "^0.9.0",
         "win32-abi": "^0.7.3",
       },
       "devDependencies": {

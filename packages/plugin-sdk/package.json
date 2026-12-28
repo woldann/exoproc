@@ -1,6 +1,6 @@
 {
   "name": "exoproc-plugin-sdk",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Plugin SDK, dependency resolver, dynamic loader, and config store for Exoproc.",
   "main": "./dist/index.js",
   "exports": {
@@ -21,7 +21,7 @@
   "license": "MIT",
   "author": "Serkan",
   "dependencies": {
-    "exoproc-utils": "^0.8.1",
+    "exoproc-utils": "^0.9.0",
     "zod": "^3.24.1"
   }
 }

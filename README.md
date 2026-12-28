@@ -108,23 +108,23 @@ exoproc run <script.ts>            Run an automation script
 
 ## Benchmarks
 
-Measured with AOT `exoproc.exe bench` (loaded via [scripts/bench-plugin.ts](scripts/bench-plugin.ts) against `exoproc.sdk`) on **Windows 10 x64 (QEMU VM)** — reproduce with `bun run bench` ([scripts/bench.ts](scripts/bench.ts)):
+Measured with AOT `exoproc.exe bench` (loaded via [scripts/bench-plugin.ts](scripts/bench-plugin.ts) through `Bun.plugin` host modules) on **Windows 10 x64 (QEMU VM)** — reproduce with `bun run bench` ([scripts/bench.ts](scripts/bench.ts)):
 
 | Metric                                                            |                                                                    Result |
 | :---------------------------------------------------------------- | ------------------------------------------------------------------------: |
 | Extra DLLs / JS runtime in target                                 |                                                                     **0** |
 | Target RAM delta (attach)                                         |                                              **+8 KB WS / +0 KB Private** |
-| Target RAM delta (with active `jshook`)                           |                                           **+104 KB WS / +84 KB Private** |
-| Host RAM baseline (WS)                                            |                                                               **35.9 MB** |
+| Target RAM delta (with active `jshook`)                           |                                           **+112 KB WS / +92 KB Private** |
+| Host RAM baseline (WS)                                            |                                                               **36.6 MB** |
 | `ThunkRegistry` (1 hook / 2 hooks)                                |                                **1,336 B / 1,400 B** (+64 B for 2nd hook) |
-| Attach latency (`Sleep(1)` thread, p50 / p95)                     |                                                        **11.6 / 14.9 ms** |
-| Memory Read (`8 B` / `64 B` / `4 KB`, p50)                        |                                                    **2.3 / 2.2 / 3.8 µs** |
-| Memory Write (`8 B` / `64 B` / `4 KB`, p50)                       |                                                    **3.0 / 3.0 / 3.5 µs** |
-| `jshook` NamedPipe callback (p50 / p95)                           |                                                        **35.2 / 63.5 µs** |
-| Remote `GetCurrentProcessId` (`CRT` / `NThread` / `PipeCallLoop`) | 0.115 / 0.060 / **0.020 ms** (**2.98×** vs `NThread`, **5.72×** vs `CRT`) |
-| `PipeCallLoop` initialization                                     |                                                               **27.9 ms** |
-| 100k Native C detour (`MinHook` + TinyCC)                         |                                **2.14 ms** (base 2.19 ms, **~0 ns/call**) |
-| Native C detour compile + install                                 |                                              **7.5 + 72.2 ms** (15 calls) |
+| Attach latency (`Sleep(1)` thread, p50 / p95)                     |                                                        **14.4 / 18.3 ms** |
+| Memory Read (`8 B` / `64 B` / `4 KB`, p50)                        |                                                    **2.2 / 2.2 / 3.7 µs** |
+| Memory Write (`8 B` / `64 B` / `4 KB`, p50)                       |                                                    **2.8 / 2.8 / 3.3 µs** |
+| `jshook` NamedPipe callback (p50 / p95)                           |                                                        **29.7 / 57.2 µs** |
+| Remote `GetCurrentProcessId` (`CRT` / `NThread` / `PipeCallLoop`) | 0.109 / 0.100 / **0.015 ms** (**6.55×** vs `NThread`, **7.13×** vs `CRT`) |
+| `PipeCallLoop` initialization                                     |                                                               **33.6 ms** |
+| 100k Native C detour (`MinHook` + TinyCC)                         |                                **2.09 ms** (base 2.29 ms, **~0 ns/call**) |
+| Native C detour compile + install                                 |                                              **8.5 + 73.5 ms** (15 calls) |
 
 > Measured in a QEMU/KVM Windows 10 VM; bare-metal Windows x64 numbers are typically lower still.
 

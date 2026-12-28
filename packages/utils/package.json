@@ -1,6 +1,6 @@
 {
   "name": "exoproc-utils",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Zero-dependency shared errors, cache paths, address access map, and binary dependency downloader for Exoproc.",
   "main": "./dist/index.js",
   "bin": {

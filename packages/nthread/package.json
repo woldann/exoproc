@@ -49,7 +49,7 @@
   "dependencies": {
     "exoproc-thunks": "^0.1.1",
     "bun-winapi": "^0.8.2",
-    "bun-xffi": "^0.8.2",
-    "exoproc-utils": "^0.8.1"
+    "bun-xffi": "^0.9.0",
+    "exoproc-utils": "^0.9.0"
   }
 }
