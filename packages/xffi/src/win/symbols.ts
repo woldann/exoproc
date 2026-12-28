@@ -7,12 +7,7 @@ import { Advapi32Impl } from './advapi32.js';
 import { MsvcrtImpl } from './msvcrt.js';
 import { ALL_WIN32_DEFINES } from './defines.js';
 import { ALL_WIN32_STRUCTS } from './structs.js';
-import {
-  NativePointer,
-  SyncNativePointer,
-  NativeMemory,
-  SyncNativeMemory,
-} from '../pointer.js';
+import { NativePointer, NativeMemory } from '../pointer.js';
 import {
   struct,
   union,
@@ -173,7 +168,7 @@ export function createUnicodeDispatchFunction(
     return target(...args);
   };
 
-  Object.setPrototypeOf(dispatch, SyncNativePointer.prototype);
+  Object.setPrototypeOf(dispatch, NativePointer.prototype);
 
   Object.defineProperty(dispatch, 'address', {
     get() {
@@ -574,9 +569,7 @@ export function createScope(
       );
     },
     NativePointer,
-    SyncNativePointer,
     NativeMemory,
-    SyncNativeMemory,
     cdefines,
     cmacro,
     cimport,
@@ -584,7 +577,7 @@ export function createScope(
     ccallback,
     cmachinecode,
     createMachineCode,
-    ptr: (addr: unknown) => new SyncNativePointer(resolveAddress(addr)),
+    ptr: (addr: unknown) => new NativePointer(resolveAddress(addr)),
     // 5. Memory accessor & direct memory helper functions
     memory: accessor,
     accessor,

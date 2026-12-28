@@ -1,9 +1,5 @@
 import type { ComputedStruct } from '../ffi.js';
-import type {
-  AddressLike,
-  ISyncMemory,
-  SyncNativePointer,
-} from '../pointer.js';
+import type { AddressLike, IMemory, NativePointer } from '../pointer.js';
 import type {
   CType,
   CTypeStringToType,
@@ -18,7 +14,7 @@ import type { IStructArena, StructAllocation } from './arena.js';
  */
 export interface IStruct<
   S extends StructSchema = StructSchema,
-> extends ISyncMemory {
+> extends IMemory {
   /** Host-side DataView used for direct ~1 ns synchronous field reads/writes. */
   readonly _view: DataView;
   /** Underlying Buffer view when available (used for zero-copy marshalling). */
@@ -45,6 +41,18 @@ export interface IStruct<
 
   /** Returns a plain JSON-serializable object containing all field values. */
   toJSON(): Record<string, any>;
+
+  /** Reads raw bytes directly from this struct's backing view. */
+  readSync(size: number, offset?: number): Buffer;
+
+  /** Writes raw bytes directly into this struct's backing view. */
+  writeSync(data: Buffer | Uint8Array, offset?: number): number;
+
+  /** Releases this struct synchronously back to its owning arena (if any). */
+  freeSync(): boolean;
+
+  /** Releases this struct back to its owning arena (or optional accessor). */
+  free(accessor?: any): Promise<boolean>;
 
   /** Releases this struct synchronously back to its owning arena (if any). */
   dispose(): void;
@@ -124,7 +132,7 @@ export type InferStructSchema<S extends StructSchema> = {
   -readonly [K in keyof S]: MapFieldType<S[K]>;
 };
 
-export type StructType<S extends StructSchema> = SyncNativePointer &
+export type StructType<S extends StructSchema> = NativePointer &
   IStruct<S> &
   InferStructSchema<S> & {
     assign(values: Partial<PlainStructType<S>>): StructType<S>;

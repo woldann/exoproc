@@ -45,6 +45,8 @@ export type {
 import {
   ffi,
   resolveAddress,
+  readString,
+  readStringSync,
   sizeof,
   alignmentof,
   compileStruct,
@@ -70,6 +72,8 @@ export {
   toCStructDefinition,
   ffi,
   resolveAddress,
+  readString,
+  readStringSync,
   sizeof,
   alignmentof,
   compileStruct,

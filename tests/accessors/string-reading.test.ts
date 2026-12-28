@@ -1,7 +1,7 @@
 import { expect, test, describe } from 'bun:test';
 import {
   cjitopen,
-  SyncNativePointer,
+  readStringSync,
   CType,
   localCallableMemoryAccessor,
 } from '../../packages/xffi/src/index.js';
@@ -17,9 +17,8 @@ describe('accessors > String Reading & Marshalling', () => {
     const buf = Buffer.from(text + '\0', 'utf8');
     const addr = Number(bunPtr(buf));
 
-    const ptr = new SyncNativePointer(addr);
-    expect(ptr.readStringSync()).toBe(text);
-    expect(ptr.readStringSync({ size: 7 })).toBe('Merhaba'); // with size limit
+    expect(readStringSync(addr)).toBe(text);
+    expect(readStringSync(addr, { size: 7 })).toBe('Merhaba'); // with size limit
   });
 
   test('should read null-terminated UTF-16LE (Wide) strings with Turkish characters', () => {
@@ -29,16 +28,14 @@ describe('accessors > String Reading & Marshalling', () => {
     encoded.copy(withNull);
     const addr = Number(bunPtr(withNull));
 
-    const ptr = new SyncNativePointer(addr);
-    expect(ptr.readStringSync({ encoding: 'utf16le' })).toBe(text);
-    expect(ptr.readStringSync({ encoding: 'utf16le', size: 7 })).toBe(
+    expect(readStringSync(addr, { encoding: 'utf16le' })).toBe(text);
+    expect(readStringSync(addr, { encoding: 'utf16le', size: 7 })).toBe(
       'Şekerli',
     ); // with size limit
   });
 
   test('should handle null pointer gracefully in string reading', () => {
-    const ptr = new SyncNativePointer(0);
-    expect(ptr.readStringSync()).toBe('');
+    expect(readStringSync(0)).toBe('');
   });
 
   test('should automatically marshal string arguments using MarshallingCallableAccessor', async () => {

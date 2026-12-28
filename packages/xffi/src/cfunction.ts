@@ -3,11 +3,7 @@ import {
   type FFITypeOrString,
   type Pointer,
 } from 'bun:ffi';
-import {
-  type ISyncPointer,
-  SyncNativePointer,
-  type AddressLike,
-} from './pointer.js';
+import { type IPointer, NativePointer, type AddressLike } from './pointer.js';
 import { resolveAddress } from './ffi.js';
 import { mapToBunFFIType, type CTypeOrString, normalizeType } from './types.js';
 import { getActiveContext, executeInCall } from './runner-context.js';
@@ -28,7 +24,7 @@ export const functionRegistry = new Map<
 /**
  * Base wrapper for native functions.
  */
-export interface CFunction extends ISyncPointer {
+export interface CFunction extends IPointer {
   (...args: any[]): any;
   readonly name?: string;
   readonly args: readonly CTypeOrString[];
@@ -80,7 +76,7 @@ export function createCFunction(
   callable?: CallableFunction,
   name?: string,
 ): CFunction {
-  const nativePtr = new SyncNativePointer(address);
+  const nativePtr = new NativePointer(address);
   const returns = sig[0] as FFITypeOrString;
   const args = sig[1] as FFITypeOrString[];
 
@@ -304,7 +300,7 @@ export function createCFunction(
     return innerCallable(...argsList);
   } as any;
 
-  Object.setPrototypeOf(wrapper, SyncNativePointer.prototype);
+  Object.setPrototypeOf(wrapper, NativePointer.prototype);
 
   wrapper.args = args;
   wrapper.returns = returns;

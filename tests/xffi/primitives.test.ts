@@ -2,7 +2,6 @@ import { expect, test, describe } from 'bun:test';
 import {
   CType,
   NativePointer,
-  SyncNativePointer,
   cjitopen,
   localMemoryAccessor,
   resolveAddress,
@@ -31,26 +30,24 @@ describe('xffi > resolveAddress', () => {
 });
 
 describe('xffi > Pointer Arithmetic', () => {
-  test('supports add/sub/chaining on SyncNativePointer and NativePointer', () => {
-    for (const Ptr of [SyncNativePointer, NativePointer]) {
-      const ptr = new Ptr(0x1000);
-      expect(ptr.add(0x40).toNumber()).toBe(0x1040);
-      expect(ptr.add(5 * 4).toNumber()).toBe(0x1014);
-      expect(ptr.sub(0x10).toNumber()).toBe(0x0ff0);
-      expect(ptr.add(0x10).sub(0x10).toNumber()).toBe(0x1000);
-      expect(ptr.add(0x100).sub(0x50).add(0x10).toNumber()).toBe(0x10c0);
-    }
+  test('supports add/sub/chaining on NativePointer', () => {
+    const ptr = new NativePointer(0x1000);
+    expect(ptr.add(0x40).toNumber()).toBe(0x1040);
+    expect(ptr.add(5 * 4).toNumber()).toBe(0x1014);
+    expect(ptr.sub(0x10).toNumber()).toBe(0x0ff0);
+    expect(ptr.add(0x10).sub(0x10).toNumber()).toBe(0x1000);
+    expect(ptr.add(0x100).sub(0x50).add(0x10).toNumber()).toBe(0x10c0);
   });
 
-  test('handles pointer dereferencing math', () => {
+  test('handles pointer dereferencing math via memory accessor', () => {
     const accessor = localMemoryAccessor;
     const mem1 = accessor.allocSync(8);
     const mem2 = accessor.allocSync(8);
     try {
-      const ptr1 = new SyncNativePointer(mem1);
-      const ptr2 = new SyncNativePointer(mem2);
-      ptr1.add(4).writePointerSync(ptr2.toNumber());
-      expect(ptr1.add(4).derefSync().toNumber()).toBe(ptr2.toNumber());
+      const ptr1 = new NativePointer(mem1);
+      const ptr2 = new NativePointer(mem2);
+      accessor.writePointerSync(ptr1.add(4), ptr2.toNumber());
+      expect(accessor.readPointerSync(ptr1.add(4))).toBe(ptr2.toNumber());
     } finally {
       accessor.freeSync(mem1);
       accessor.freeSync(mem2);

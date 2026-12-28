@@ -1,9 +1,5 @@
 import { ptr as bunPtr, type Pointer, toArrayBuffer } from 'bun:ffi';
-import {
-  type AddressLike,
-  SyncNativeMemory,
-  SyncNativePointer,
-} from '../pointer.js';
+import { type AddressLike, NativeMemory, NativePointer } from '../pointer.js';
 import type { StructSchema } from '../types.js';
 import { compileStruct, resolveAddress } from '../ffi.js';
 import { getActiveArena } from '../runner-context.js';
@@ -157,7 +153,7 @@ export function getCompiledClass(schema: StructSchema) {
   const computed = compileStruct(schema);
   const length = computed.totalSize;
 
-  CompiledClass = class extends SyncNativeMemory implements IStruct {
+  CompiledClass = class extends NativeMemory implements IStruct {
     public readonly _view: DataView;
     public readonly _backingBuffer?: Buffer;
     public readonly _arena?: IStructArena;
@@ -245,7 +241,7 @@ export function getCompiledClass(schema: StructSchema) {
     private assertAlive(): void {
       if (this._freed || this._isRevoked?.()) {
         throw new Error(
-          `Struct memory at ${SyncNativePointer.prototype.toString.call(this)} has been freed or revoked.`,
+          `Struct memory at ${NativePointer.prototype.toString.call(this)} has been freed or revoked.`,
         );
       }
       if (this._view.byteLength < length && Number(this.address) === 0) {
@@ -309,7 +305,7 @@ export function getCompiledClass(schema: StructSchema) {
       );
     }
 
-    override readSync(size: number, offset = 0): Buffer {
+    readSync(size: number, offset = 0): Buffer {
       this.assertAlive();
       return Buffer.from(
         this._view.buffer,
@@ -318,12 +314,12 @@ export function getCompiledClass(schema: StructSchema) {
       );
     }
 
-    override writeSync(data: Buffer | Uint8Array, offset = 0): number {
+    writeSync(data: Buffer | Uint8Array, offset = 0): number {
       this.copyFrom(data, offset);
       return data.byteLength;
     }
 
-    override freeSync(): boolean {
+    freeSync(): boolean {
       if (this._freed) return false;
       this._freed = true;
       if (this._arena) {
@@ -332,11 +328,11 @@ export function getCompiledClass(schema: StructSchema) {
       return true;
     }
 
-    override async free(accessor?: any): Promise<boolean> {
+    async free(accessor?: any): Promise<boolean> {
       if (this._arena) {
         return this.freeSync();
       }
-      return super.free(accessor);
+      return accessor ? accessor.free(this.address) : false;
     }
 
     dispose(): void {
@@ -360,7 +356,7 @@ export function getCompiledClass(schema: StructSchema) {
     }
 
     override toString(): string {
-      const hexAddr = SyncNativePointer.prototype.toString.call(this);
+      const hexAddr = NativePointer.prototype.toString.call(this);
       if (this._freed || this._isRevoked?.()) {
         return `Struct { <freed> } at ${hexAddr} (${length} bytes)`;
       }

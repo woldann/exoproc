@@ -3,7 +3,7 @@ import {
   cjitopen,
   cimport,
   Struct,
-  SyncNativePointer,
+  NativePointer,
   CType,
 } from '../../packages/xffi/src/index.js';
 import { toArrayBuffer, type Pointer } from 'bun:ffi';
@@ -67,7 +67,7 @@ describe('xffi > cjitopen', () => {
     expect(lib.symbols.read_first_byte(myStruct)).toBe(0x55);
 
     // Call with a raw NativePointer instance
-    const myPointer = new SyncNativePointer(myStruct.address);
+    const myPointer = new NativePointer(myStruct.address);
     expect(lib.symbols.read_first_byte(myPointer)).toBe(0x55);
 
     libMalloc.symbols.free(heapPtr);

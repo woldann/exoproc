@@ -8,8 +8,8 @@ import {
   Struct,
   struct,
   localStructArena,
-  SyncNativeMemory,
-  SyncNativePointer,
+  NativeMemory,
+  NativePointer,
   MemoryBasicInformation,
 } from '../../packages/xffi/src/index.js';
 
@@ -181,13 +181,13 @@ describe('xffi > Struct and Memory Management', () => {
     const point = new Struct(POINT_SCHEMA);
 
     // 1. Check inheritance
-    expect(point).toBeInstanceOf(SyncNativeMemory);
+    expect(point).toBeInstanceOf(NativeMemory);
 
     // 2. Check size
     expect(point.size).toBe(8);
 
     // 3. Test NativeMemory class directly
-    const rawMem = new SyncNativeMemory(point.address, 8);
+    const rawMem = new NativeMemory(point.address, 8);
     expect(rawMem.size).toBe(8);
     expect(rawMem.toNumber()).toBe(point.toNumber());
 
@@ -253,7 +253,7 @@ describe('xffi > Struct and Memory Management', () => {
     console.log(
       `\n[Pseudo-Handle] Received via 'ptr': ${h1Ptr} (type: ${typeof h1Ptr})`,
     );
-    const ptrObj1 = new SyncNativePointer(h1Ptr);
+    const ptrObj1 = new NativePointer(h1Ptr);
     expect(ptrObj1.toNumber()).toBe(-1);
     expect(ptrObj1.toString()).toBe('0xFFFFFFFFFFFFFFFF');
 
@@ -267,10 +267,10 @@ describe('xffi > Struct and Memory Management', () => {
       `[Pseudo-Handle] Received via 'u64' (precise BigInt): u1=${u1}, u2=${u2}, u3=${u3}, u4=${u4}`,
     );
 
-    const ptr1 = new SyncNativePointer(u1);
-    const ptr2 = new SyncNativePointer(u2);
-    const ptr3 = new SyncNativePointer(u3);
-    const ptr4 = new SyncNativePointer(u4);
+    const ptr1 = new NativePointer(u1);
+    const ptr2 = new NativePointer(u2);
+    const ptr3 = new NativePointer(u3);
+    const ptr4 = new NativePointer(u4);
 
     // Verify exact 100% precise recovery of -1, -2, -3, -4 directly from C functions!
     expect(ptr1.toNumber()).toBe(-1);
@@ -319,7 +319,7 @@ describe('xffi > Struct and Memory Management', () => {
     } as const;
 
     const point = Struct.alloc(SCHEMA);
-    expect(point).toBeInstanceOf(SyncNativeMemory);
+    expect(point).toBeInstanceOf(NativeMemory);
     expect(point.size).toBe(8);
     point.val1 = 12345;
     point.val2 = 67890;

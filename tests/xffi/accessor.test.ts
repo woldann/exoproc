@@ -9,9 +9,9 @@ import {
   AbstractCallableMemoryAccessor,
   RemoteProcessMemoryAccessor,
   resolveAddress,
+  readString,
   Struct,
   struct,
-  SyncNativePointer,
   NativePointer,
   cimport,
   cmachinecode,
@@ -152,7 +152,7 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
     expect(resolveAddress(array)).toBe(arrayAddr);
 
     // Resolve via NativePointer constructor using TypedArray
-    const np = new SyncNativePointer(array);
+    const np = new NativePointer(array);
     expect(np.toNumber()).toBe(arrayAddr);
   });
 
@@ -302,18 +302,16 @@ describe('xffi > MemoryAccessor and Custom Accessors', () => {
 
     const asyncAccessor = new MockAsyncMemoryAccessor(-1);
 
-    // Test NativePointer (async version)
+    // Verify reading via accessor using NativePointer as AddressLike
     const ptr = new NativePointer(0xa0002000);
-    const val = await ptr.readUInt8(0, asyncAccessor);
+    const val = await asyncAccessor.readUInt8(ptr);
     expect(val).toBe(72); // 'H'
 
-    // Test NativePointer async string reading
-    expect(await ptr.readString({ accessor: asyncAccessor })).toBe('Hello');
+    expect(await readString(ptr, { accessor: asyncAccessor })).toBe('Hello');
 
-    // Test NativePointer async wide string reading
     const ptrWorld = new NativePointer(0xa0003000);
     expect(
-      await ptrWorld.readString({
+      await readString(ptrWorld, {
         encoding: 'utf16le',
         accessor: asyncAccessor,
       }),

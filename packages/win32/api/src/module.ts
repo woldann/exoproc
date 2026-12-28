@@ -165,7 +165,7 @@ export class Module extends Handle {
    * Frees the loaded library.
    * @returns true if successful.
    */
-  override async free(): Promise<boolean> {
+  async free(): Promise<boolean> {
     if (!this.isValid()) return false;
     const success = Kernel32Impl.FreeLibrary(this.rawHandle as HMODULE);
     return !!success;
