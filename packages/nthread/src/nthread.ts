@@ -24,15 +24,6 @@ import {
 } from './stubs.js';
 import * as Native from 'bun-winapi';
 import {
-  NoSleepAddressError,
-  NoPushretAddressError,
-  NoJumpAddressError,
-  NoRetAddressError,
-  NoAddRsp28RetAddressError,
-  CallTimeoutError,
-  CallThreadDiedError,
-} from './errors.js';
-import {
   decodeCallResult,
   encodeStackArg,
   encodeU64LE,
@@ -268,29 +259,40 @@ export class NThread extends InittableMiddlewareAccessor {
 
     if (!this.stubs.spinStub) {
       const sleep = getRandomSpinStub();
-      if (!sleep) throw new NoSleepAddressError();
+      if (!sleep)
+        throw new Error(
+          'No valid sleep address could be found or auto-discovered',
+        );
       this.stubs.spinStub = sleep;
     }
     if (!this.stubs.pushRetStub || !this.stubs.pushRetRegKey) {
       const randomPushret = getRandomPushretStub(this.stubs.pushRetRegKey);
-      if (!randomPushret) throw new NoPushretAddressError();
+      if (!randomPushret)
+        throw new Error(
+          'No valid pushret stub could be found or auto-discovered',
+        );
       this.stubs.pushRetStub = randomPushret.stub;
       this.stubs.pushRetRegKey = randomPushret.regKey;
     }
     if (!this.stubs.jumpStub || !this.stubs.jumpRegKey) {
       const randomJump = getRandomJumpStub(this.stubs.jumpRegKey);
-      if (!randomJump) throw new NoJumpAddressError();
+      if (!randomJump)
+        throw new Error('No valid jump stub could be found or auto-discovered');
       this.stubs.jumpStub = randomJump.stub;
       this.stubs.jumpRegKey = randomJump.regKey;
     }
     if (!this.stubs.retStub) {
       const ret = getRandomRetStub();
-      if (!ret) throw new NoRetAddressError();
+      if (!ret)
+        throw new Error('No valid ret stub could be found or auto-discovered');
       this.stubs.retStub = ret;
     }
     if (!this.stubs.addRsp28RetStub) {
       const addRsp = getRandomAddRsp28RetStub();
-      if (!addRsp) throw new NoAddRsp28RetAddressError();
+      if (!addRsp)
+        throw new Error(
+          'No valid add rsp, 0x28; ret stub could be found or auto-discovered',
+        );
       this.stubs.addRsp28RetStub = addRsp;
     }
 
@@ -321,10 +323,14 @@ export class NThread extends InittableMiddlewareAccessor {
 
   private assertLanded(waitResult: WaitReturn, targetAddr: bigint): void {
     if (waitResult === WaitReturn.FAILED) {
-      throw new CallThreadDiedError(targetAddr);
+      throw new Error(
+        `Thread died during call to 0x${targetAddr.toString(16)} (e.g. ExitThread / noreturn function)`,
+      );
     }
     if (waitResult !== WaitReturn.OBJECT_0) {
-      throw new CallTimeoutError(targetAddr, waitResult);
+      throw new Error(
+        `Thread did not return to sleep address (target: 0x${targetAddr.toString(16)}, wait result: ${waitResult})`,
+      );
     }
   }
 

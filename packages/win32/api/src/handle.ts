@@ -1,7 +1,6 @@
 import { Kernel32Impl, INFINITE, WaitReturn, waitAsync } from 'bun-xffi';
 type HANDLE = bigint;
 import { NativePointer } from 'bun-xffi';
-import { InvalidHandleError } from './errors.js';
 
 /**
  * Waits at or below this threshold use a tight 1ms poll-sleep loop instead
@@ -19,7 +18,7 @@ export class Handle extends NativePointer {
 
   constructor(handle: HANDLE, checkValid: boolean = true) {
     if (checkValid && !Handle.checkValid(handle))
-      throw new InvalidHandleError();
+      throw new Error('Invalid handle');
     super(handle);
   }
 

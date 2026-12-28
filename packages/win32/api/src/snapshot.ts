@@ -10,7 +10,6 @@ import {
 type HANDLE = bigint;
 import { decodeStringW } from './decoding.js';
 import { Handle } from './handle.js';
-import { InvalidSnapshotFlagError } from './errors.js';
 
 /**
  * High-level data class representing a Process from a Snapshot.
@@ -102,7 +101,7 @@ export class ToolhelpSnapshot extends Handle {
       !(this.flags & ToolhelpSnapshotFlag.SNAPPROCESS) &&
       !(this.flags & ToolhelpSnapshotFlag.SNAPALL)
     ) {
-      throw new InvalidSnapshotFlagError('SNAPPROCESS');
+      throw new Error('Snapshot was not created with SNAPPROCESS flag');
     }
     if (!this.isValid()) return;
 
@@ -160,7 +159,9 @@ export class ToolhelpSnapshot extends Handle {
       !(this.flags & ToolhelpSnapshotFlag.SNAPMODULE32) &&
       !(this.flags & ToolhelpSnapshotFlag.SNAPALL)
     ) {
-      throw new InvalidSnapshotFlagError('SNAPMODULE or SNAPMODULE32');
+      throw new Error(
+        'Snapshot was not created with SNAPMODULE or SNAPMODULE32 flag',
+      );
     }
     if (!this.isValid()) return;
 
@@ -213,7 +214,7 @@ export class ToolhelpSnapshot extends Handle {
       !(this.flags & ToolhelpSnapshotFlag.SNAPTHREAD) &&
       !(this.flags & ToolhelpSnapshotFlag.SNAPALL)
     ) {
-      throw new InvalidSnapshotFlagError('SNAPTHREAD');
+      throw new Error('Snapshot was not created with SNAPTHREAD flag');
     }
     if (!this.isValid()) return;
 
@@ -259,7 +260,7 @@ export class ToolhelpSnapshot extends Handle {
       !(this.flags & ToolhelpSnapshotFlag.SNAPHEAPLIST) &&
       !(this.flags & ToolhelpSnapshotFlag.SNAPALL)
     ) {
-      throw new InvalidSnapshotFlagError('SNAPHEAPLIST');
+      throw new Error('Snapshot was not created with SNAPHEAPLIST flag');
     }
     if (!this.isValid()) return;
 
@@ -298,7 +299,7 @@ export class ToolhelpSnapshot extends Handle {
       !(this.flags & ToolhelpSnapshotFlag.SNAPHEAPLIST) &&
       !(this.flags & ToolhelpSnapshotFlag.SNAPALL)
     ) {
-      throw new InvalidSnapshotFlagError('SNAPHEAPLIST');
+      throw new Error('Snapshot was not created with SNAPHEAPLIST flag');
     }
     if (!this.isValid()) return;
 

@@ -11,12 +11,6 @@ type HANDLE = bigint;
 type HMODULE = bigint;
 import { Handle } from './handle.js';
 import { resolveEncoding } from './encoding.js';
-import {
-  ModuleClosedError,
-  ModuleNotFoundError,
-  ModuleInfoError,
-  ProcAddressError,
-} from './errors.js';
 import { ToolhelpSnapshot, ModuleEntry } from './snapshot.js';
 import { currentProcess } from './process.js';
 export const STATIC_MODULES: Record<string, string> = {
@@ -99,7 +93,7 @@ export class Module extends Handle {
         this.entryPoint = new NativePointer(baseAddr + BigInt(entryPointRva));
         this.end = new NativePointer(baseAddr + BigInt(this.size));
       } catch {
-        throw new ModuleInfoError(name);
+        throw new Error(`Failed to get module information for ${name}`);
       }
     }
   }
@@ -126,7 +120,7 @@ export class Module extends Handle {
     );
     const handle = getModuleHandle(buffer);
     if (!handle) {
-      throw new ModuleNotFoundError(name);
+      throw new Error(`Failed to get module handle for ${name}`);
     }
     return new Module(handle, name);
   }
@@ -143,7 +137,7 @@ export class Module extends Handle {
     );
     const handle = loadLibrary(buffer);
     if (!handle) {
-      throw new ModuleNotFoundError(name);
+      throw new Error(`Failed to get module handle for ${name}`);
     }
     return new Module(handle, name);
   }
@@ -171,13 +165,13 @@ export class Module extends Handle {
     return !!success;
   }
   getProcAddress(procName: string): NativePointer {
-    if (!this.isValid()) throw new ModuleClosedError();
+    if (!this.isValid()) throw new Error('Module handle is closed');
     const address = Kernel32Impl.GetProcAddress(
       this.rawHandle as HMODULE,
       procName,
     );
     if (!address) {
-      throw new ProcAddressError(procName);
+      throw new Error(`Failed to get proc address for ${procName}`);
     }
     return new NativePointer(address as unknown as bigint);
   }

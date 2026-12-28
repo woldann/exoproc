@@ -20,11 +20,6 @@ type HANDLE = bigint;
 type SIZE_T = bigint;
 
 import { Handle } from './handle.js';
-import {
-  ProcessClosedError,
-  ProcessOpenError,
-  CreateThreadError,
-} from './errors.js';
 
 import { ToolhelpSnapshot } from './snapshot.js';
 
@@ -43,7 +38,7 @@ export class Process extends Handle {
   static open(pid: number, access: number = ProcessAccess.ALL_ACCESS): Process {
     const handle = Kernel32Impl.OpenProcess(access, 0, pid);
     if (!handle) {
-      throw new ProcessOpenError(pid);
+      throw new Error(`Failed to open process ${pid}`);
     }
     return new Process(handle, pid);
   }
@@ -60,7 +55,7 @@ export class Process extends Handle {
     flags: ThreadCreationFlags | number = ThreadCreationFlags.IMMEDIATE,
     attributes: SecurityAttributes | null = null,
   ): Thread {
-    if (!this.isValid()) throw new ProcessClosedError();
+    if (!this.isValid()) throw new Error('Process handle is closed');
     const handle = Kernel32Impl.CreateRemoteThread(
       this.rawHandle,
       attributes,
@@ -71,7 +66,9 @@ export class Process extends Handle {
       null,
     );
     if (!handle) {
-      throw new CreateThreadError(startAddress);
+      throw new Error(
+        `CreateRemoteThread failed at ${startAddress.toString()}`,
+      );
     }
     return new Thread(handle);
   }
@@ -90,7 +87,7 @@ export class Process extends Handle {
   }
 
   is64Bit(): boolean {
-    if (!this.isValid()) throw new ProcessClosedError();
+    if (!this.isValid()) throw new Error('Process handle is closed');
     const wow64Buf = Buffer.alloc(4);
     const success = Kernel32Impl.IsWow64Process(this.rawHandle, wow64Buf);
     if (!success) {
@@ -107,7 +104,7 @@ export class Process extends Handle {
     peakPagefileUsage: bigint;
     privateUsage: bigint;
   } {
-    if (!this.isValid()) throw new ProcessClosedError();
+    if (!this.isValid()) throw new Error('Process handle is closed');
     const counters = new ProcessMemoryCountersEx();
     counters.cb = PROCESS_MEMORY_COUNTERS_EX_SIZE;
     // Open a real handle when called on the GetCurrentProcess() pseudo-handle (-1)
@@ -121,7 +118,7 @@ export class Process extends Handle {
         )
       : this.rawHandle;
     if (!targetHandle) {
-      throw new ProcessOpenError(this.pid);
+      throw new Error(`Failed to open process ${this.pid}`);
     }
     try {
       const ok = PsapiImpl.GetProcessMemoryInfo(

@@ -15,7 +15,6 @@ import {
 } from 'exoproc-thunks';
 import { CapstoneX86, type Instruction } from 'bun-capstone';
 import { buildTrampoline, JMP_PATCH_SIZE } from './trampoline.js';
-import { HookNotEnabledError } from './errors.js';
 
 /**
  * A single MinHook-style trampoline/detour hook. This is a data handle -- its
@@ -145,7 +144,7 @@ export class MinHook extends Native.HookManager<MinHookInstance> {
     detour?: HookDetour,
   ): Promise<void> {
     if (detour === undefined) {
-      throw new HookNotEnabledError(hook.address);
+      throw new Error(`Hook at 0x${hook.address.toString(16)} is not enabled`);
     }
     const detourAddr = await this.resolveDetour(memory, detour);
 

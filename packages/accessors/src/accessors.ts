@@ -1,6 +1,6 @@
 import { Thread } from 'bun-winapi';
 import type { ICallableMemoryAccessor } from 'bun-xffi';
-import { CallThreadDiedError, NThread, type NThreadOptions } from 'bun-nthread';
+import { NThread, type NThreadOptions } from 'bun-nthread';
 import { NShm } from 'bun-nshm';
 import {
   HostAccessor,
@@ -250,12 +250,7 @@ export function createAccessorWithoutInit(
  */
 function isThreadDiedError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  return (
-    err instanceof CallThreadDiedError ||
-    err.name === 'CallThreadDiedError' ||
-    err.constructor?.name === 'CallThreadDiedError' ||
-    /Thread died/i.test(err.message)
-  );
+  return /Thread died/i.test(err.message);
 }
 
 export async function createAccessor(

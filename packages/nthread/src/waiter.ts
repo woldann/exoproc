@@ -1,6 +1,5 @@
 import { INFINITE, WaitReturn } from 'bun-xffi';
 import type * as Native from 'bun-winapi';
-import { WaitAbortedError } from './errors.js';
 
 export interface LandingWaitContext {
   pollIntervalMs: number;
@@ -21,14 +20,14 @@ export async function sleepAbortable(
   }
 
   if (signal.aborted) {
-    throw new WaitAbortedError();
+    throw new Error('Thread wait was aborted');
   }
 
   await new Promise<void>((resolve, reject) => {
     const onAbort = () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
-      reject(new WaitAbortedError());
+      reject(new Error('Thread wait was aborted'));
     };
 
     const timer = setTimeout(() => {
@@ -54,7 +53,7 @@ export async function waitForLanding(
 
   while (Date.now() < deadline) {
     if (signal?.aborted) {
-      throw new WaitAbortedError();
+      throw new Error('Thread wait was aborted');
     }
 
     try {

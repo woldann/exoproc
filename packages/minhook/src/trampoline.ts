@@ -11,7 +11,6 @@ import {
   x86_op_type,
   type X86Detail,
 } from 'bun-capstone';
-import { TrampolineRelocationError, TrampolineSpaceError } from './errors.js';
 
 /** Size of the JMP written at the hooked function: `E9 rel32`. */
 export const JMP_PATCH_SIZE = REL32_INSN_SIZE;
@@ -65,7 +64,9 @@ export async function buildTrampoline(
     patchLength += insn.size;
   }
   if (patchLength < JMP_PATCH_SIZE) {
-    throw new TrampolineSpaceError(targetAddr, patchLength);
+    throw new Error(
+      `Not enough room to hook 0x${targetAddr.toString(16)}: only decoded ${patchLength} bytes, need at least 5`,
+    );
   }
   // A branch/call inside the stolen region would need its *own* target
   // relocated too (relative displacement changes when moved); rather than
@@ -73,8 +74,8 @@ export async function buildTrampoline(
   // refusing to hook functions whose prologue itself branches.
   for (const insn of stolen) {
     if (insn.isBranch) {
-      throw new TrampolineRelocationError(
-        `a branch/call instruction ('${insn.mnemonic} ${insn.op_str}') falls within the first ${patchLength} bytes`,
+      throw new Error(
+        `Cannot relocate target's prologue into a trampoline: a branch/call instruction ('${insn.mnemonic} ${insn.op_str}') falls within the first ${patchLength} bytes`,
       );
     }
   }
@@ -104,8 +105,8 @@ export async function buildTrampoline(
       const { disp_offset: dispOffset, disp_size: dispSize } =
         detail.x86.encoding;
       if (dispSize !== 4) {
-        throw new TrampolineRelocationError(
-          `RIP-relative '${insn.mnemonic} ${insn.op_str}' has an unexpected ${dispSize}-byte displacement (expected 4)`,
+        throw new Error(
+          `Cannot relocate target's prologue into a trampoline: RIP-relative '${insn.mnemonic} ${insn.op_str}' has an unexpected ${dispSize}-byte displacement (expected 4)`,
         );
       }
       const originalTarget =
@@ -113,8 +114,8 @@ export async function buildTrampoline(
       const newInsnAddr = trampolineAddr + BigInt(writeOffset);
       const newDisp = originalTarget - (newInsnAddr + BigInt(insn.size));
       if (newDisp < -0x80000000n || newDisp > 0x7fffffffn) {
-        throw new TrampolineRelocationError(
-          `recomputed displacement for '${insn.mnemonic} ${insn.op_str}' does not fit in 32 bits after relocation`,
+        throw new Error(
+          `Cannot relocate target's prologue into a trampoline: recomputed displacement for '${insn.mnemonic} ${insn.op_str}' does not fit in 32 bits after relocation`,
         );
       }
       bytes.writeInt32LE(Number(newDisp), dispOffset);
@@ -129,8 +130,8 @@ export async function buildTrampoline(
   if (!isWithinRel32(jmpInsnAddr + BigInt(JMP_PATCH_SIZE), jmpTarget)) {
     // allocNear searches within +/-2GB specifically so this can't happen;
     // this is a sanity check, not an expected runtime path.
-    throw new TrampolineRelocationError(
-      'allocNear returned a trampoline address too far for a rel32 jmp-back',
+    throw new Error(
+      "Cannot relocate target's prologue into a trampoline: allocNear returned a trampoline address too far for a rel32 jmp-back",
     );
   }
   Buffer.from(encodeRel32Jump(jmpInsnAddr, jmpTarget)).copy(code, writeOffset);

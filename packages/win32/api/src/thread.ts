@@ -10,17 +10,6 @@ type HANDLE = bigint;
 type SIZE_T = bigint;
 type LPVOID = bigint;
 import { Handle } from './handle.js';
-import {
-  ThreadClosedError,
-  ThreadOpenError,
-  CreateLocalThreadError,
-  SuspendThreadError,
-  ResumeThreadError,
-  GetContextError,
-  SetContextError,
-  GetExitCodeError,
-  TerminateThreadError,
-} from './errors.js';
 import { ToolhelpSnapshot, ThreadEntry } from './snapshot.js';
 import { ToolhelpSnapshotFlag } from 'bun-xffi';
 import { ptr } from 'bun:ffi';
@@ -49,25 +38,25 @@ export class ThreadContext {
    * Fetches the current context from the native thread into the internal buffer.
    */
   fetch(flags: number = ContextFlags.FULL): void {
-    if (!this.thread.isValid()) throw new ThreadClosedError();
+    if (!this.thread.isValid()) throw new Error('Thread handle is closed');
     this.view.setUint32(0x30, flags, true);
     const success = Kernel32Impl.GetThreadContext(
       this.thread.rawHandle,
       this.pointer,
     );
-    if (!success) throw new GetContextError();
+    if (!success) throw new Error('GetThreadContext failed');
   }
 
   /**
    * Applies the values in the internal buffer back to the native thread.
    */
   apply(): void {
-    if (!this.thread.isValid()) throw new ThreadClosedError();
+    if (!this.thread.isValid()) throw new Error('Thread handle is closed');
     const success = Kernel32Impl.SetThreadContext(
       this.thread.rawHandle,
       this.pointer,
     );
-    if (!success) throw new SetContextError();
+    if (!success) throw new Error('SetThreadContext failed');
   }
 
   copyFrom(other: ThreadContext): void {
@@ -285,7 +274,7 @@ export class Thread extends Handle {
   static open(tid: number, access: number = ThreadAccess.ALL_ACCESS): Thread {
     const handle = Kernel32Impl.OpenThread(access, 0, tid);
     if (!handle) {
-      throw new ThreadOpenError(tid);
+      throw new Error(`Failed to open thread ${tid}`);
     }
     return new Thread(handle, tid);
   }
@@ -307,7 +296,7 @@ export class Thread extends Handle {
       tidBuf,
     );
     if (!handle) {
-      throw new CreateLocalThreadError(startAddress);
+      throw new Error(`CreateThread failed at ${startAddress.toString()}`);
     }
     return new Thread(handle, tidBuf.readUInt32LE(0));
   }
@@ -368,21 +357,21 @@ export class Thread extends Handle {
     return `Thread(${this.tid})[${super.toString()}]`;
   }
   suspend(): number {
-    if (!this.isValid()) throw new ThreadClosedError();
+    if (!this.isValid()) throw new Error('Thread handle is closed');
     if (this.tid === Thread.currentId()) {
       return 0;
     }
     const count = Kernel32Impl.SuspendThread(this.rawHandle);
     if (count === 0xffffffff) {
-      throw new SuspendThreadError();
+      throw new Error('SuspendThread failed');
     }
     return count;
   }
   resume(): number {
-    if (!this.isValid()) throw new ThreadClosedError();
+    if (!this.isValid()) throw new Error('Thread handle is closed');
     const count = Kernel32Impl.ResumeThread(this.rawHandle);
     if (count === 0xffffffff) {
-      throw new ResumeThreadError();
+      throw new Error('ResumeThread failed');
     }
     return count;
   }
@@ -392,11 +381,11 @@ export class Thread extends Handle {
    * @returns Exit code (STILL_ACTIVE means it's still running)
    */
   getExitCode(): number {
-    if (!this.isValid()) throw new ThreadClosedError();
+    if (!this.isValid()) throw new Error('Thread handle is closed');
     const buf = Buffer.alloc(4);
     const success = Kernel32Impl.GetExitCodeThread(this.rawHandle, buf);
     if (!success) {
-      throw new GetExitCodeError();
+      throw new Error('GetExitCodeThread failed');
     }
     return buf.readUInt32LE(0);
   }
@@ -405,10 +394,10 @@ export class Thread extends Handle {
    * @param exitCode Exit code for the thread
    */
   terminate(exitCode: number = 0): void {
-    if (!this.isValid()) throw new ThreadClosedError();
+    if (!this.isValid()) throw new Error('Thread handle is closed');
     const success = Kernel32Impl.TerminateThread(this.rawHandle, exitCode);
     if (!success) {
-      throw new TerminateThreadError();
+      throw new Error('TerminateThread failed');
     }
   }
 }

@@ -17,12 +17,6 @@ import {
   getGlobalDummyProcess as getSharedDummyProcess,
   closeGlobalDummyProcess as closeSharedDummyProcess,
 } from 'exoproc-dummy';
-import {
-  CreateFileMappingFailedError,
-  OpenDummyProcessFailedError,
-  DuplicateHandleFailedError,
-  MapViewOfFileFailedError,
-} from './errors.js';
 
 /** Access mask requested on every target-side `OpenProcess` of the dummy process. */
 const DUMMY_PROCESS_ACCESS = ProcessAccess.ALL_ACCESS;
@@ -116,10 +110,9 @@ async function openDummyHandleInTarget(
     ),
   );
   if (hDummyInTarget === 0n) {
-    throw new OpenDummyProcessFailedError(
-      dummyPid,
-      Number(await target.call(Kernel32Impl.GetLastError)),
-      true,
+    const err = Number(await target.call(Kernel32Impl.GetLastError));
+    throw new Error(
+      `OpenProcess(${dummyPid}) failed in target process (GetLastError=${err})`,
     );
   }
   return hDummyInTarget;
@@ -224,8 +217,9 @@ export class NShm extends MiddlewareAccessor {
       ),
     );
     if (hMapping === 0n) {
-      throw new CreateFileMappingFailedError(
-        Number(await target.call(Kernel32Impl.GetLastError)),
+      const err = Number(await target.call(Kernel32Impl.GetLastError));
+      throw new Error(
+        `CreateFileMappingA failed in target process (GetLastError=${err})`,
       );
     }
 
@@ -249,9 +243,9 @@ export class NShm extends MiddlewareAccessor {
       ),
     );
     if (targetView === 0) {
-      throw new MapViewOfFileFailedError(
-        Number(await target.call(Kernel32Impl.GetLastError)),
-        true,
+      const err = Number(await target.call(Kernel32Impl.GetLastError));
+      throw new Error(
+        `MapViewOfFile failed in target process (GetLastError=${err})`,
       );
     }
 
@@ -282,9 +276,9 @@ export class NShm extends MiddlewareAccessor {
       ),
     );
     if (!dupOk) {
-      throw new DuplicateHandleFailedError(
-        Number(await target.call(Kernel32Impl.GetLastError)),
-        true,
+      const err = Number(await target.call(Kernel32Impl.GetLastError));
+      throw new Error(
+        `DuplicateHandle failed in target process (GetLastError=${err})`,
       );
     }
     const dummyMappingHandle = (
@@ -308,9 +302,8 @@ export class NShm extends MiddlewareAccessor {
       ),
     );
     if (!localDupOk) {
-      throw new DuplicateHandleFailedError(
-        Number(Kernel32Impl.GetLastError()),
-        false,
+      throw new Error(
+        `DuplicateHandle failed in local process (GetLastError=${Number(Kernel32Impl.GetLastError())})`,
       );
     }
     const localMappingHandle = Number(localDupOut.readBigUInt64LE(0));
@@ -320,9 +313,8 @@ export class NShm extends MiddlewareAccessor {
       Kernel32Impl.MapViewOfFile(localMappingHandle, mapAccess, 0, 0, size),
     );
     if (localView === 0) {
-      throw new MapViewOfFileFailedError(
-        Number(Kernel32Impl.GetLastError()),
-        false,
+      throw new Error(
+        `MapViewOfFile failed in local process (GetLastError=${Number(Kernel32Impl.GetLastError())})`,
       );
     }
 
