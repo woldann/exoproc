@@ -11,7 +11,6 @@ export * from './win/utils.js';
 export * from './waiter.js';
 export * from './cfunction.js';
 export * from './runner-context.js';
-export * from './dummy-function.js';
 export * from './cjit.js';
 export { cjitopen } from './cjit.js';
 export * from './ccallback.js';

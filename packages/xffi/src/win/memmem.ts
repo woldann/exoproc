@@ -239,22 +239,3 @@ export function smartMemmem(
   }
   return memmem(haystack, haystackLen, needle as AddressLike, needleLen);
 }
-
-export const remoteCallDispatcher = lazyMachineCode<
-  CMachineCode & ((paramsAddr: AddressLike) => void)
->({
-  returns: 'void',
-  args: ['ptr'],
-  source: `
-    typedef struct {
-        void* func;
-        unsigned long long args[4];
-        unsigned long long result;
-    } DispatchParams;
-
-    DispatchParams* p = (DispatchParams*)arg0;
-    p->result = ((unsigned long long(*)(unsigned long long, unsigned long long, unsigned long long, unsigned long long))p->func)(
-        p->args[0], p->args[1], p->args[2], p->args[3]
-    );
-  `,
-});
