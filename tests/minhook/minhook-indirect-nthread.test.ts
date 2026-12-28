@@ -56,11 +56,11 @@ describe('MinHook over IndirectNThreadHostAccessor (cross-process, thread-hijack
       // Baseline: invoke on the hijacked thread, unhooked. 10*2+1 = 21.
       expect(Number(await memory.call(target, 10))).toBe(21);
 
-      // create(): read prologue + allocNear + write trampoline, all over the
-      // hijacked thread. argCount is taken from target.args (= 1).
+      // create(): read prologue + allocNear + write trampoline without modifying target.
       const hook = await minhook.create(memory, target);
       expect(hook.affectedLength).toBeGreaterThanOrEqual(5);
       expect(hook.enabled).toBe(false);
+      expect(Number(await memory.call(target, 11))).toBe(23);
       const trampolineAddr = hook.trampoline.toBigInt();
 
       // Detour A: pure passthrough -- calls the trampoline and returns its
@@ -77,13 +77,14 @@ describe('MinHook over IndirectNThreadHostAccessor (cross-process, thread-hijack
       });
       await hook.enable(detourA);
       expect(hook.enabled).toBe(true);
+      // Re-enabling with the same detour must be idempotent.
+      await hook.enable(detourA);
 
       // Independent proof the JMP is really in the target's memory.
       const patched = await verifier.read(targetAddr, hook.affectedLength);
       expect(patched[0]).toBe(0xe9); // E9 = jmp rel32
 
-      // Invoke: 21 again -- but only reachable *through the trampoline*, which
-      // proves the relocated prologue + jmp-back executes correctly.
+      // Invoke: 21 again -- only reachable through the trampoline.
       expect(Number(await memory.call(target, 10))).toBe(21);
 
       // Detour B: fully overrides the function -- ignores args, returns 1234.
@@ -94,16 +95,19 @@ describe('MinHook over IndirectNThreadHostAccessor (cross-process, thread-hijack
       });
       await hook.disable();
       await hook.enable(detourB);
+      const detourBAddr = hook.detour!.toBigInt();
 
-      // Now the detour short-circuits the whole function: 1234 regardless of arg.
       expect(Number(await memory.call(target, 10))).toBe(1234);
       expect(Number(await memory.call(target, 999))).toBe(1234);
 
-      // A detour can also be an existing CFunction -- no cmachinecode, no
-      // injection at all. Point the target at kernel32's GetCurrentThreadId;
-      // invoking the hooked target now runs GetCurrentThreadId on the hijacked
-      // thread and returns its tid. (Proves HookDetour accepts a plain
-      // CFunction, resolved by address with no CMachineCode handling.)
+      // No-arg enable() after disable() remembers and reinstalls last detour.
+      await hook.disable();
+      expect(Number(await memory.call(target, 10))).toBe(21);
+      await hook.enable();
+      expect(hook.detour?.toBigInt()).toBe(detourBAddr);
+      expect(Number(await memory.call(target, 10))).toBe(1234);
+
+      // A detour can also be an existing CFunction (no injection at all).
       await hook.enable(Kernel32Impl.GetCurrentThreadId);
       const detourTid = Number(await memory.call(target, 10));
       expect(
@@ -119,6 +123,7 @@ describe('MinHook over IndirectNThreadHostAccessor (cross-process, thread-hijack
       // destroy() frees the trampoline and unregisters.
       await hook.destroy();
       expect(minhook.has(target)).toBe(false);
+      expect(Number(await memory.call(target, 10))).toBe(21);
     } finally {
       await memory.deinit();
       verifier.close();
