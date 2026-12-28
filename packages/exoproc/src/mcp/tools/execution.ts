@@ -174,7 +174,6 @@ export async function executeCode(
   try {
     const res = await execute(acc, options.code, {
       unicode: options.unicode ?? true,
-      sync: false,
       timeoutMs: options.timeoutMs ?? 15000,
       globals: targetGlobals,
       onLog: (line: string) => logs.push(line),
@@ -205,8 +204,7 @@ export async function executeCode(
 
 /**
  * Executes a local Win32/JS snippet using a dedicated `WorkerLocalAccessor`
- * owned by this tool so every native `call()` runs on an OS Worker thread
- * (`sync: false`).
+ * owned by this tool so every native `call()` runs on an OS Worker thread.
  *
  * Blocking calls (e.g. `await SendMessageW(...)`, `await Sleep(...)`) never
  * freeze the host event loop or deadlock active hook NamedPipe servers. If a
@@ -221,7 +219,6 @@ export async function executeLocalCode(
   try {
     const res = await execute(localWorkerAccessor, options.code, {
       unicode: options.unicode ?? true,
-      sync: false,
       timeoutMs,
       globals: {
         Window,

@@ -70,6 +70,39 @@ function normalizePointerArgForType(
   return resolved;
 }
 
+async function callWithMarshalledStrings(
+  accessor: any,
+  wrapper: CFunction,
+  rawArgs: any[],
+  cstringIndices: number[],
+  cwstringIndices: number[],
+): Promise<any> {
+  const tempAddrs: AddressLike[] = [];
+  const callArgs = [...rawArgs];
+  const marshal = async (indices: number[], encoding: 'utf8' | 'utf16le') => {
+    for (const idx of indices) {
+      if (typeof callArgs[idx] === 'string') {
+        const buf = Buffer.from(callArgs[idx] + '\0', encoding);
+        const addr = await accessor.alloc(buf.length);
+        await accessor.write(addr, buf);
+        tempAddrs.push(addr);
+        callArgs[idx] = addr;
+      }
+    }
+  };
+  try {
+    await marshal(cstringIndices, 'utf8');
+    await marshal(cwstringIndices, 'utf16le');
+    return await accessor.call(wrapper, ...callArgs);
+  } finally {
+    for (const addr of tempAddrs) {
+      if (typeof accessor.free === 'function') {
+        await accessor.free(addr).catch(() => {});
+      }
+    }
+  }
+}
+
 export function createCFunction(
   address: AddressLike,
   sig: [CTypeOrString, CTypeOrString[]],
@@ -118,48 +151,17 @@ export function createCFunction(
           cstringIndices.some((idx) => typeof rawArgs[idx] === 'string') ||
           cwstringIndices.some((idx) => typeof rawArgs[idx] === 'string');
 
-        if (hasStringArgs && typeof possibleAccessor.alloc === 'function') {
-          return (async () => {
-            const tempAddrs: AddressLike[] = [];
-            const callArgs = [...rawArgs];
-            try {
-              for (const idx of cstringIndices) {
-                if (typeof callArgs[idx] === 'string') {
-                  const buf = Buffer.from(callArgs[idx] + '\0', 'utf8');
-                  const addr = await possibleAccessor.alloc(buf.length);
-                  await possibleAccessor.write(addr, buf);
-                  tempAddrs.push(addr);
-                  callArgs[idx] = addr;
-                }
-              }
-              for (const idx of cwstringIndices) {
-                if (typeof callArgs[idx] === 'string') {
-                  const buf = Buffer.from(callArgs[idx] + '\0', 'utf16le');
-                  const addr = await possibleAccessor.alloc(buf.length);
-                  await possibleAccessor.write(addr, buf);
-                  tempAddrs.push(addr);
-                  callArgs[idx] = addr;
-                }
-              }
-              if (typeof possibleAccessor.call === 'function') {
-                return await possibleAccessor.call(wrapper, ...callArgs);
-              } else if (typeof possibleAccessor.callSync === 'function') {
-                return possibleAccessor.callSync(wrapper, ...callArgs);
-              }
-            } finally {
-              for (const addr of tempAddrs) {
-                if (typeof possibleAccessor.free === 'function') {
-                  await possibleAccessor.free(addr).catch(() => {});
-                }
-              }
-            }
-          })();
-        }
-
         if (typeof possibleAccessor.call === 'function') {
+          if (hasStringArgs && typeof possibleAccessor.alloc === 'function') {
+            return callWithMarshalledStrings(
+              possibleAccessor,
+              wrapper,
+              rawArgs,
+              cstringIndices,
+              cwstringIndices,
+            );
+          }
           return possibleAccessor.call(wrapper, ...rawArgs);
-        } else if (typeof possibleAccessor.callSync === 'function') {
-          return possibleAccessor.callSync(wrapper, ...rawArgs);
         }
       }
     }
@@ -168,8 +170,7 @@ export function createCFunction(
     if (
       activeCtx &&
       !activeCtx.inCall &&
-      (typeof (activeCtx.accessor as any).call === 'function' ||
-        typeof (activeCtx.accessor as any).callSync === 'function')
+      typeof (activeCtx.accessor as any).call === 'function'
     ) {
       const { accessor } = activeCtx;
       const hasStringArgs =
@@ -182,55 +183,19 @@ export function createCFunction(
         typeof accessor.write === 'function'
       ) {
         return executeInCall(activeCtx, () =>
-          (async () => {
-            const tempAddrs: AddressLike[] = [];
-            const callArgs = [...argsList];
-            try {
-              for (const idx of cstringIndices) {
-                if (typeof callArgs[idx] === 'string') {
-                  const buf = Buffer.from(callArgs[idx] + '\0', 'utf8');
-                  const addr = await accessor.alloc(buf.length);
-                  await accessor.write(addr, buf);
-                  tempAddrs.push(addr);
-                  callArgs[idx] = addr;
-                }
-              }
-              for (const idx of cwstringIndices) {
-                if (typeof callArgs[idx] === 'string') {
-                  const buf = Buffer.from(callArgs[idx] + '\0', 'utf16le');
-                  const addr = await accessor.alloc(buf.length);
-                  await accessor.write(addr, buf);
-                  tempAddrs.push(addr);
-                  callArgs[idx] = addr;
-                }
-              }
-              if (typeof (accessor as any).call === 'function') {
-                return await (accessor as any).call(wrapper, ...callArgs);
-              }
-              if (typeof (accessor as any).callSync === 'function') {
-                return (accessor as any).callSync(wrapper, ...callArgs);
-              }
-            } finally {
-              for (const addr of tempAddrs) {
-                if (typeof accessor.free === 'function') {
-                  await accessor.free(addr).catch(() => {});
-                }
-              }
-            }
-          })(),
+          callWithMarshalledStrings(
+            accessor,
+            wrapper,
+            argsList,
+            cstringIndices,
+            cwstringIndices,
+          ),
         );
       }
 
-      if (typeof (accessor as any).call === 'function') {
-        return executeInCall(activeCtx, () =>
-          (accessor as any).call(wrapper, ...argsList),
-        );
-      }
-      if (typeof (accessor as any).callSync === 'function') {
-        return executeInCall(activeCtx, () =>
-          (accessor as any).callSync(wrapper, ...argsList),
-        );
-      }
+      return executeInCall(activeCtx, () =>
+        (accessor as any).call(wrapper, ...argsList),
+      );
     }
     for (let i = 0; i < cstringIndices.length; i++) {
       const idx = cstringIndices[i];

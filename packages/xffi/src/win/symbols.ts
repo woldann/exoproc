@@ -319,11 +319,6 @@ export interface RunOnOptions {
   preferUnicode?: boolean;
   /** Alias for preferUnicode */
   unicode?: boolean;
-  /**
-   * When true, ambient CFunction calls inside `runOn`/`execute` route through `accessor.callSync(...)`
-   * so C-style synchronous calls (`const h = FindWindow(...)`) and `await FindWindow(...)` both work.
-   */
-  sync?: boolean;
   /** Optional custom globals or variables to expose in the scope */
   globals?: Record<string, unknown>;
   /** Optional callback for logs emitted via print(...) */

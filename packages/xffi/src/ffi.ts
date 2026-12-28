@@ -262,6 +262,21 @@ export function sizeof(type: any): number {
   }
 }
 
+function findNullIndex(buf: Buffer, encoding: 'utf8' | 'utf16le'): number {
+  if (encoding === 'utf16le') {
+    for (let i = 0; i + 1 < buf.length; i += 2) {
+      if (buf[i] === 0 && buf[i + 1] === 0) return i;
+    }
+    return -1;
+  }
+  return buf.indexOf(0);
+}
+
+function decodeCString(buf: Buffer, encoding: 'utf8' | 'utf16le'): string {
+  const nullIdx = findNullIndex(buf, encoding);
+  return (nullIdx !== -1 ? buf.subarray(0, nullIdx) : buf).toString(encoding);
+}
+
 export async function readString(
   address: unknown,
   options?: {
@@ -273,78 +288,25 @@ export async function readString(
   const addr = resolveAddress(address);
   if (addr === 0) return '';
 
-  const size = options?.size;
   const encoding = options?.encoding ?? 'utf8';
   const accessor = options?.accessor ?? localMemoryAccessor;
+  if (!accessor) throw new Error('Local memory accessor is not initialized');
 
-  if (!accessor) {
-    throw new Error('Local memory accessor is not initialized');
+  if (options?.size !== undefined) {
+    const byteLen = encoding === 'utf16le' ? options.size * 2 : options.size;
+    return decodeCString(await accessor.read(addr, byteLen, 0), encoding);
   }
 
-  if (encoding === 'utf16le') {
-    if (size !== undefined) {
-      const buf = await accessor.read(addr, size * 2, 0);
-      let nullIdx = -1;
-      for (let i = 0; i < buf.length; i += 2) {
-        if (buf[i] === 0 && buf[i + 1] === 0) {
-          nullIdx = i;
-          break;
-        }
-      }
-      if (nullIdx !== -1) {
-        return buf.subarray(0, nullIdx).toString('utf16le');
-      }
-      return buf.toString('utf16le');
-    }
-
-    let result = Buffer.alloc(0);
-    let currentOffset = 0;
-    const chunk = 256;
-    while (true) {
-      const buf = await accessor.read(addr, chunk, currentOffset);
-      if (buf.length === 0) break;
-      let nullIdx = -1;
-      for (let i = 0; i < buf.length; i += 2) {
-        if (buf[i] === 0 && buf[i + 1] === 0) {
-          nullIdx = i;
-          break;
-        }
-      }
-
-      if (nullIdx !== -1) {
-        result = Buffer.concat([result, buf.subarray(0, nullIdx)]);
-        break;
-      }
-      result = Buffer.concat([result, buf]);
-      currentOffset += chunk;
-    }
-    return result.toString('utf16le');
-  } else {
-    if (size !== undefined) {
-      const buf = await accessor.read(addr, size, 0);
-      const nullIdx = buf.indexOf(0);
-      if (nullIdx !== -1) {
-        return buf.subarray(0, nullIdx).toString('utf8');
-      }
-      return buf.toString('utf8');
-    }
-
-    let result = Buffer.alloc(0);
-    let currentOffset = 0;
-    const chunk = 256;
-    while (true) {
-      const buf = await accessor.read(addr, chunk, currentOffset);
-      if (buf.length === 0) break;
-      const nullIdx = buf.indexOf(0);
-      if (nullIdx !== -1) {
-        result = Buffer.concat([result, buf.subarray(0, nullIdx)]);
-        break;
-      }
-      result = Buffer.concat([result, buf]);
-      currentOffset += chunk;
-    }
-    return result.toString('utf8');
+  const chunks: Buffer[] = [];
+  const chunkSize = 256;
+  for (let offset = 0; ; offset += chunkSize) {
+    const buf = await accessor.read(addr, chunkSize, offset);
+    if (buf.length === 0) break;
+    const nullIdx = findNullIndex(buf, encoding);
+    chunks.push(nullIdx !== -1 ? buf.subarray(0, nullIdx) : buf);
+    if (nullIdx !== -1) break;
   }
+  return Buffer.concat(chunks).toString(encoding);
 }
 
 export function readStringSync(
@@ -358,78 +320,25 @@ export function readStringSync(
   const addr = resolveAddress(address);
   if (addr === 0) return '';
 
-  const size = options?.size;
   const encoding = options?.encoding ?? 'utf8';
   const accessor = options?.accessor ?? localMemoryAccessor;
+  if (!accessor) throw new Error('Local memory accessor is not initialized');
 
-  if (!accessor) {
-    throw new Error('Local memory accessor is not initialized');
+  if (options?.size !== undefined) {
+    const byteLen = encoding === 'utf16le' ? options.size * 2 : options.size;
+    return decodeCString(accessor.readSync(addr, byteLen, 0), encoding);
   }
 
-  if (encoding === 'utf16le') {
-    if (size !== undefined) {
-      const buf = accessor.readSync(addr, size * 2, 0);
-      let nullIdx = -1;
-      for (let i = 0; i < buf.length; i += 2) {
-        if (buf[i] === 0 && buf[i + 1] === 0) {
-          nullIdx = i;
-          break;
-        }
-      }
-      if (nullIdx !== -1) {
-        return buf.subarray(0, nullIdx).toString('utf16le');
-      }
-      return buf.toString('utf16le');
-    }
-
-    let result = Buffer.alloc(0);
-    let currentOffset = 0;
-    const chunk = 256;
-    while (true) {
-      const buf = accessor.readSync(addr, chunk, currentOffset);
-      if (buf.length === 0) break;
-      let nullIdx = -1;
-      for (let i = 0; i < buf.length; i += 2) {
-        if (buf[i] === 0 && buf[i + 1] === 0) {
-          nullIdx = i;
-          break;
-        }
-      }
-
-      if (nullIdx !== -1) {
-        result = Buffer.concat([result, buf.subarray(0, nullIdx)]);
-        break;
-      }
-      result = Buffer.concat([result, buf]);
-      currentOffset += chunk;
-    }
-    return result.toString('utf16le');
-  } else {
-    if (size !== undefined) {
-      const buf = accessor.readSync(addr, size, 0);
-      const nullIdx = buf.indexOf(0);
-      if (nullIdx !== -1) {
-        return buf.subarray(0, nullIdx).toString('utf8');
-      }
-      return buf.toString('utf8');
-    }
-
-    let result = Buffer.alloc(0);
-    let currentOffset = 0;
-    const chunk = 256;
-    while (true) {
-      const buf = accessor.readSync(addr, chunk, currentOffset);
-      if (buf.length === 0) break;
-      const nullIdx = buf.indexOf(0);
-      if (nullIdx !== -1) {
-        result = Buffer.concat([result, buf.subarray(0, nullIdx)]);
-        break;
-      }
-      result = Buffer.concat([result, buf]);
-      currentOffset += chunk;
-    }
-    return result.toString('utf8');
+  const chunks: Buffer[] = [];
+  const chunkSize = 256;
+  for (let offset = 0; ; offset += chunkSize) {
+    const buf = accessor.readSync(addr, chunkSize, offset);
+    if (buf.length === 0) break;
+    const nullIdx = findNullIndex(buf, encoding);
+    chunks.push(nullIdx !== -1 ? buf.subarray(0, nullIdx) : buf);
+    if (nullIdx !== -1) break;
   }
+  return Buffer.concat(chunks).toString(encoding);
 }
 
 /**
