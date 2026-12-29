@@ -1,13 +1,10 @@
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-
 /**
- * Transport-agnostic 9-byte binary frame protocol shared by Named Pipes,
- * Unix Domain Sockets, TCP sockets, and x64 shellcode bridges:
+ * Simple 9-byte binary frame protocol shared by Named Pipes, TCP sockets,
+ * and minimal target-side code (x64 shellcode / C / Java):
  *
  * ```
  * [0..3] u32 LE  payload byte length
- * [4]    u8      frame type (see `FrameType`)
+ * [4]    u8      frame type (`0x00..0x3F` core, `0x7F` error, `0x80..0xEF` plugin, `0xF0..0xFF` control)
  * [5..8] u32 LE  request id (`0` for unsolicited events)
  * [9..]  bytes   raw binary, UTF-8 text, or JSON payload
  * ```
@@ -15,6 +12,8 @@ import { basename, join } from 'node:path';
 export const FRAME_HEADER_SIZE = 9;
 export const DEFAULT_PIPE_PREFIX = 'exoproc';
 export const DEFAULT_MAX_FRAME_SIZE = 64 * 1024 * 1024;
+export const FRAME_TYPE_PLUGIN_MIN = 0x80;
+export const FRAME_TYPE_PLUGIN_MAX = 0xef;
 
 export const FrameType = {
   HELLO: 0x01,
@@ -26,6 +25,7 @@ export const FrameType = {
   CALLBACK_RES: 0x21,
   RAW_REQ: 0x30,
   RAW_RES: 0x31,
+  ERROR: 0x7f,
   PING: 0xfe,
   PONG: 0xff,
 } as const;
@@ -38,16 +38,10 @@ export interface WireFrame {
   payload: Buffer;
 }
 
-export type TransportKind = 'pipe' | 'unix' | 'tcp';
+export type TransportKind = 'pipe' | 'tcp';
 
 export interface PipeEndpoint {
   transport: 'pipe';
-  name: string;
-  path: string;
-}
-
-export interface UnixEndpoint {
-  transport: 'unix';
   name: string;
   path: string;
 }
@@ -59,7 +53,14 @@ export interface TcpEndpoint {
   address: string;
 }
 
-export type Endpoint = PipeEndpoint | UnixEndpoint | TcpEndpoint;
+export type Endpoint = PipeEndpoint | TcpEndpoint;
+
+export interface ByteTransport {
+  send(data: Uint8Array): void;
+  onData(listener: (chunk: Uint8Array) => void): () => void;
+  onClose(listener: (err?: Error) => void): () => void;
+  close(): void;
+}
 
 export function generatePipeName(prefix = DEFAULT_PIPE_PREFIX): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -74,23 +75,17 @@ export function toWindowsPipePath(nameOrPath: string): string {
   }
   const clean = nameOrPath
     .replace(/^pipe:\/\//i, '')
-    .replace(/^\/tmp\//, '')
-    .replace(/\.sock$/, '')
     .replace(/[^a-zA-Z0-9_.-]/g, '_');
   return `\\\\.\\pipe\\${clean || DEFAULT_PIPE_PREFIX}`;
 }
 
 /**
- * Parses a transport endpoint string for Named Pipe, Unix socket, or TCP:
+ * Parses a transport endpoint string for Named Pipe or TCP:
  * - `tcp://127.0.0.1:9000` or `tcp://[::1]:9000` -> `TcpEndpoint`
  * - `pipe://my_name` or `\\.\pipe\my_name`       -> `PipeEndpoint`
- * - `unix:///tmp/my.sock` or `/tmp/my.sock`      -> `UnixEndpoint`
- * - bare name or omitted                         -> platform default (`pipe` on win32, `unix` elsewhere)
+ * - bare name or omitted                         -> `\\.\pipe\<name>`
  */
-export function parseEndpoint(
-  spec?: string,
-  platform: NodeJS.Platform = process.platform,
-): Endpoint {
+export function parseEndpoint(spec?: string): Endpoint {
   const raw = spec?.trim();
 
   if (raw && /^tcp:\/\//i.test(raw)) {
@@ -117,15 +112,6 @@ export function parseEndpoint(
     return { transport: 'pipe', name, path: `\\\\.\\pipe\\${name}` };
   }
 
-  if (raw && /^unix:\/\//i.test(raw)) {
-    const path = raw.slice('unix://'.length);
-    if (!path) {
-      throw new Error(`Invalid Unix socket endpoint "${raw}".`);
-    }
-    const name = basename(path).replace(/\.sock$/, '') || DEFAULT_PIPE_PREFIX;
-    return { transport: 'unix', name, path };
-  }
-
   if (raw?.startsWith('\\\\.\\pipe\\')) {
     return {
       transport: 'pipe',
@@ -134,41 +120,30 @@ export function parseEndpoint(
     };
   }
 
-  if (raw && (raw.startsWith('/') || raw.endsWith('.sock'))) {
-    return {
-      transport: 'unix',
-      name: basename(raw).replace(/\.sock$/, ''),
-      path: raw,
-    };
-  }
-
   const name = raw ? raw.replace(/[^a-zA-Z0-9_.-]/g, '_') : generatePipeName();
-  if (platform === 'win32') {
-    return { transport: 'pipe', name, path: `\\\\.\\pipe\\${name}` };
-  }
-  return { transport: 'unix', name, path: join(tmpdir(), `${name}.sock`) };
+  return { transport: 'pipe', name, path: `\\\\.\\pipe\\${name}` };
 }
 
-/**
- * Convenience helper for local Named Pipe / Unix socket callers.
- */
-export function resolvePipeEndpoint(
-  nameOrPath?: string,
-  platform: NodeJS.Platform = process.platform,
-): { name: string; pipePath: string } {
-  const endpoint = parseEndpoint(nameOrPath, platform);
+/** Convenience helper for local Windows Named Pipe callers. */
+export function resolvePipeEndpoint(nameOrPath?: string): {
+  name: string;
+  pipePath: string;
+} {
+  const endpoint = parseEndpoint(nameOrPath);
   if (endpoint.transport === 'tcp') {
     throw new Error(
-      `Expected a pipe or Unix socket endpoint, got TCP "${endpoint.address}".`,
+      `Expected a Named Pipe endpoint, got TCP "${endpoint.address}".`,
     );
   }
   return { name: endpoint.name, pipePath: endpoint.path };
 }
 
+export type FramePayload = Uint8Array | string | Record<string, unknown> | null;
+
 export function encodeFrame(
   type: number,
   reqId: number,
-  payload?: Uint8Array | string | Record<string, unknown> | null,
+  payload?: FramePayload,
 ): Buffer {
   let body: Buffer;
   if (!payload) {
@@ -255,5 +230,142 @@ export class FrameDecoder {
   public reset(): void {
     this.buffer = Buffer.alloc(0);
     this.offset = 0;
+  }
+}
+
+export interface FrameChannelOptions extends FrameDecoderOptions {
+  /** Default timeout in ms for `request()`. Defaults to `15000`. */
+  timeoutMs?: number;
+}
+
+/**
+ * Minimal multiplexed channel over any `ByteTransport` (Named Pipe, Unix
+ * socket, or TCP) using the 9-byte `frame9` header. Plugins can use frame
+ * types `0x80..0xEF` freely with raw binary or JSON payloads; `FrameType.ERROR`
+ * automatically rejects the matching `request()`.
+ */
+export class FrameChannel {
+  public readonly timeoutMs: number;
+
+  private readonly transport: ByteTransport;
+  private readonly decoder: FrameDecoder;
+  private readonly listeners = new Set<(frame: WireFrame) => void>();
+  private readonly pending = new Map<
+    number,
+    {
+      resolve: (frame: WireFrame) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  private readonly unsubData: () => void;
+  private readonly unsubClose: () => void;
+  private nextReqId = 1;
+  private closed = false;
+
+  constructor(transport: ByteTransport, options: FrameChannelOptions = {}) {
+    this.transport = transport;
+    this.timeoutMs = options.timeoutMs ?? 15000;
+    this.decoder = new FrameDecoder(options);
+
+    this.unsubData = transport.onData((chunk) => {
+      let frames: WireFrame[];
+      try {
+        frames = this.decoder.push(chunk);
+      } catch (err) {
+        this.failAll(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      for (const frame of frames) {
+        const waiter =
+          frame.reqId > 0 ? this.pending.get(frame.reqId) : undefined;
+        if (waiter) {
+          this.pending.delete(frame.reqId);
+          clearTimeout(waiter.timer);
+          if (frame.type === FrameType.ERROR) {
+            waiter.reject(
+              new Error(
+                frame.payload.toString('utf8') || 'Remote protocol error',
+              ),
+            );
+          } else {
+            waiter.resolve(frame);
+          }
+          continue;
+        }
+        for (const listener of this.listeners) {
+          listener(frame);
+        }
+      }
+    });
+
+    this.unsubClose = transport.onClose((err) => {
+      this.closed = true;
+      this.failAll(err ?? new Error('Frame channel closed.'));
+    });
+  }
+
+  public get isClosed(): boolean {
+    return this.closed;
+  }
+
+  public send(type: number, payload?: FramePayload, reqId = 0): void {
+    if (this.closed) {
+      throw new Error('Frame channel is closed.');
+    }
+    this.transport.send(encodeFrame(type, reqId, payload));
+  }
+
+  public request(
+    type: number,
+    payload?: FramePayload,
+    timeoutMs = this.timeoutMs,
+  ): Promise<WireFrame> {
+    if (this.closed) {
+      return Promise.reject(new Error('Frame channel is closed.'));
+    }
+    const reqId = this.nextReqId++;
+    if (this.nextReqId > 0xffffffff) this.nextReqId = 1;
+
+    return new Promise<WireFrame>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        reject(
+          new Error(`Frame request ${reqId} timed out after ${timeoutMs}ms.`),
+        );
+      }, timeoutMs);
+      this.pending.set(reqId, { resolve, reject, timer });
+      try {
+        this.transport.send(encodeFrame(type, reqId, payload));
+      } catch (err) {
+        this.pending.delete(reqId);
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  public onFrame(listener: (frame: WireFrame) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.unsubData();
+    this.unsubClose();
+    this.failAll(new Error('Frame channel closed.'));
+    this.transport.close();
+  }
+
+  private failAll(err: Error): void {
+    for (const [id, waiter] of this.pending.entries()) {
+      this.pending.delete(id);
+      clearTimeout(waiter.timer);
+      waiter.reject(err);
+    }
   }
 }
