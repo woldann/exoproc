@@ -13,6 +13,7 @@ import pc from 'picocolors';
 import {
   PluginHost,
   loadConfiguredPlugins,
+  loadPluginFromSource,
   resolveConfiguredPlugins,
 } from 'exoproc-plugin-sdk';
 import {
@@ -118,6 +119,7 @@ Global Options:
 Examples:
   exoproc setup --yes                Auto-configure all detected AI agents
   exoproc plugin install <source>    Install a plugin (GitHub spec, tarball, or path)
+  exoproc --plugin <path> <cmd>      Load a plugin temporarily for one CLI command
   exoproc mcp                        Start MCP server in stdio mode
   exoproc ps                         List running processes
   exoproc windows                    Inspect desktop windows
@@ -158,7 +160,31 @@ function parseContextFlags(args: string[]): {
   };
 }
 
-async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
+function extractPluginFlags(args: string[]): {
+  cleanedArgs: string[];
+  pluginSources: string[];
+} {
+  const cleanedArgs: string[] = [];
+  const pluginSources: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--plugin' && args[i + 1]) {
+      pluginSources.push(args[++i]!);
+    } else if (arg.startsWith('--plugin=')) {
+      const val = arg.slice('--plugin='.length);
+      if (val) pluginSources.push(val);
+    } else {
+      cleanedArgs.push(arg);
+    }
+  }
+  return { cleanedArgs, pluginSources };
+}
+
+async function runCli(
+  rawArgs: string[] = process.argv.slice(2),
+): Promise<void> {
+  const { cleanedArgs, pluginSources } = extractPluginFlags(rawArgs);
+  let args = cleanedArgs;
   let cmd = args[0];
   const isJson = args.includes('--json');
 
@@ -452,9 +478,21 @@ async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
 
   // Dispatch plugin-registered CLI commands dynamically
   const entries = resolveConfiguredPlugins();
-  if (entries.length > 0) {
+  if (entries.length > 0 || pluginSources.length > 0) {
     ensureExoprocHostModules();
-    const loaded = await loadConfiguredPlugins(entries);
+    const loaded =
+      entries.length > 0
+        ? await loadConfiguredPlugins(entries)
+        : {
+            plugins: [],
+            disabledNames: new Set<string>(),
+            sources: new Map<string, string>(),
+          };
+    for (const src of pluginSources) {
+      const plugin = await loadPluginFromSource(src);
+      loaded.plugins.push(plugin);
+      loaded.sources.set(plugin.name, src);
+    }
     const host = new PluginHost({
       hostVersion: VERSION,
       services: {

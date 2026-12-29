@@ -95,18 +95,127 @@ function materializeScopeExports(
   return exportsObj;
 }
 
+const MAX_COMPILED_CACHE = 128;
+const compiledFnCache = new Map<
+  string,
+  {
+    compiled: (...values: unknown[]) => Promise<unknown>;
+    scopeNames: string[];
+  }
+>();
+
+function makeCompileCacheKey(
+  code: string,
+  params: string[],
+  preferUnicode: boolean,
+  globalKeys: string[],
+): string {
+  return `${preferUnicode ? 1 : 0}|${params.join(',')}|${globalKeys.join(',')}|${code}`;
+}
+
 /**
- * Splits leading/top-level `import ...` statements from executable body so
- * snippets containing `import` + `return`/`await` run as genuine ES modules.
+ * Splits top-level `import ...` statements from executable body while ignoring
+ * comments and string/template literals.
  */
 function splitImportsAndBody(code: string): { imports: string; body: string } {
-  const importRe =
-    /^[ \t]*import\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["'][^"']+["'];?[ \t]*$/gm;
   const imports: string[] = [];
-  const body = code.replace(importRe, (stmt) => {
-    imports.push(stmt);
-    return '';
-  });
+  let body = '';
+  let i = 0;
+  let lineStart = true;
+
+  while (i < code.length) {
+    const ch = code[i]!;
+    const next = code[i + 1];
+
+    // Skip single-line comment
+    if (ch === '/' && next === '/') {
+      const end = code.indexOf('\n', i);
+      const slice = end === -1 ? code.slice(i) : code.slice(i, end + 1);
+      body += slice;
+      i += slice.length;
+      lineStart = true;
+      continue;
+    }
+    // Skip block comment
+    if (ch === '/' && next === '*') {
+      const end = code.indexOf('*/', i + 2);
+      const slice = end === -1 ? code.slice(i) : code.slice(i, end + 2);
+      body += slice;
+      i += slice.length;
+      lineStart = slice.endsWith('\n');
+      continue;
+    }
+    // Skip quoted string or template literal
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      let j = i + 1;
+      while (j < code.length) {
+        if (code[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (code[j] === quote) {
+          j++;
+          break;
+        }
+        j++;
+      }
+      body += code.slice(i, j);
+      i = j;
+      lineStart = false;
+      continue;
+    }
+
+    // Match top-level import statement at start of line
+    if (lineStart) {
+      let ws = i;
+      while (ws < code.length && (code[ws] === ' ' || code[ws] === '\t')) ws++;
+      if (
+        code.startsWith('import', ws) &&
+        /[\s{*'"]/.test(code[ws + 6] ?? '')
+      ) {
+        let j = ws + 6;
+        let quote: string | null = null;
+        while (j < code.length) {
+          const c = code[j]!;
+          if (quote) {
+            if (c === '\\') {
+              j += 2;
+              continue;
+            }
+            if (c === quote) {
+              quote = null;
+              j++;
+              // Consume trailing semicolon/whitespace on same line
+              while (j < code.length && (code[j] === ' ' || code[j] === '\t'))
+                j++;
+              if (code[j] === ';') j++;
+              break;
+            }
+          } else if (c === "'" || c === '"') {
+            quote = c;
+          } else if (c === '\n' && code.slice(ws, j).includes('from')) {
+            break;
+          }
+          j++;
+        }
+        imports.push(code.slice(ws, j).trim());
+        i = j;
+        if (code[i] === '\n') {
+          i++;
+          lineStart = true;
+        } else {
+          lineStart = false;
+        }
+        continue;
+      }
+    }
+
+    body += ch;
+    lineStart = ch === '\n';
+    i++;
+  }
+
   return { imports: imports.join('\n'), body };
 }
 
@@ -234,19 +343,39 @@ export function compileScript<T = unknown>(
   options: CompileScriptOptions = {},
 ): (accessor: IMemoryAccessor, ...paramValues: unknown[]) => Promise<T> {
   const params = options.params ?? [];
-  const reserved = new Set(params);
-  const templateScope = resolveScope(templateAccessor, options);
-  const scopeNames = Object.keys(templateScope).filter((k) => !reserved.has(k));
-
   const cleanCode = options.autoReturn ? applyAutoReturn(code) : code;
-  const wrapped = `async function __exoproc_exec__() {\n${cleanCode}\n}`;
-  const transpiled = tsTranspiler.transformSync(wrapped);
-  const compiled = new AsyncFunction(
-    ...params,
-    ...scopeNames,
-    `${transpiled}\nreturn __exoproc_exec__();`,
+  const preferUnicode = options.preferUnicode ?? true;
+  const globalKeys = Object.keys(options.globals ?? {}).sort();
+  const cacheKey = makeCompileCacheKey(
+    cleanCode,
+    params,
+    preferUnicode,
+    globalKeys,
   );
 
+  const templateScope = resolveScope(templateAccessor, options);
+  let cached = compiledFnCache.get(cacheKey);
+  if (!cached) {
+    const reserved = new Set(params);
+    const scopeNames = Object.keys(templateScope).filter(
+      (k) => !reserved.has(k),
+    );
+    const wrapped = `async function __exoproc_exec__() {\n${cleanCode}\n}`;
+    const transpiled = tsTranspiler.transformSync(wrapped);
+    const compiled = new AsyncFunction(
+      ...params,
+      ...scopeNames,
+      `${transpiled}\nreturn __exoproc_exec__();`,
+    );
+    cached = { compiled, scopeNames };
+    if (compiledFnCache.size >= MAX_COMPILED_CACHE) {
+      const oldest = compiledFnCache.keys().next().value;
+      if (oldest !== undefined) compiledFnCache.delete(oldest);
+    }
+    compiledFnCache.set(cacheKey, cached);
+  }
+
+  const { compiled, scopeNames } = cached;
   const perAccessorValues = new WeakMap<object, unknown[]>();
   return (accessor: IMemoryAccessor, ...paramValues: unknown[]) => {
     let scopeValues = perAccessorValues.get(accessor);

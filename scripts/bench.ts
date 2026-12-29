@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -15,54 +8,27 @@ const DEFAULT_EXE = join(ROOT, 'packages', 'exoproc', 'dist', 'exoproc.exe');
 function resolveRunner(): { cmd: string; args: string[] } {
   const custom = process.env.EXOPROC_BIN;
   if (custom) {
-    return { cmd: custom, args: ['bench'] };
+    return { cmd: custom, args: ['--plugin', PLUGIN_PATH, 'bench'] };
   }
   if (existsSync(DEFAULT_EXE)) {
-    return { cmd: DEFAULT_EXE, args: ['bench'] };
+    return { cmd: DEFAULT_EXE, args: ['--plugin', PLUGIN_PATH, 'bench'] };
   }
   return {
     cmd: process.execPath,
-    args: ['run', join(ROOT, 'packages', 'exoproc', 'dist', 'cli.js'), 'bench'],
+    args: [
+      'run',
+      join(ROOT, 'packages', 'exoproc', 'dist', 'cli.js'),
+      '--plugin',
+      PLUGIN_PATH,
+      'bench',
+    ],
   };
 }
 
-function main() {
-  const tempDir = mkdtempSync(join(tmpdir(), 'exoproc-bench-'));
-  const pluginDir = join(tempDir, '.exoproc');
-  mkdirSync(pluginDir, { recursive: true });
-
-  const configPath = join(pluginDir, 'plugins.json');
-  writeFileSync(
-    configPath,
-    `${JSON.stringify(
-      {
-        version: 1,
-        plugins: [
-          {
-            name: 'bench',
-            source: PLUGIN_PATH,
-            enabled: true,
-          },
-        ],
-      },
-      null,
-      2,
-    )}\n`,
-    'utf8',
-  );
-
-  try {
-    const runner = resolveRunner();
-    const res = Bun.spawnSync([runner.cmd, ...runner.args], {
-      cwd: tempDir,
-      stdin: 'inherit',
-      stdout: 'inherit',
-      stderr: 'inherit',
-    });
-    process.exit(res.exitCode ?? 1);
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
-}
-
-main();
+const runner = resolveRunner();
+const res = Bun.spawnSync([runner.cmd, ...runner.args], {
+  stdin: 'inherit',
+  stdout: 'inherit',
+  stderr: 'inherit',
+});
+process.exit(res.exitCode ?? 1);

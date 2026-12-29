@@ -19,9 +19,8 @@ import {
 
 /**
  * Full, `nthread`-free {@link HostAccessor} whose base call mechanism is a
- * {@link PipeCallAccessor} (a target thread already waiting inside a NamedPipe
- * `CALL (0x02)` / `RESUME (0x00)` loop, e.g. during a `jshook` hit or a
- * `PipeCallLoopAccessor` session).
+ * {@link PipeCallAccessor} with `launchMode: 'none'` (attaching to a target
+ * thread already waiting inside a NamedPipe command loop, e.g. during a `jshook` hit).
  *
  * Builds the same indirect middleware pipeline as
  * {@link IndirectNThreadHostAccessor} — minus `nthread` and temp-file transfer
@@ -47,7 +46,11 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
 
     const bootstrap = new BootstrapHostAccessor(pid, this);
     this.bootstrapRoot = bootstrap;
-    const pipeCall = new PipeCallAccessor(pidOrBackend, transport, bootstrap);
+    const pipeCall = new PipeCallAccessor(
+      pidOrBackend,
+      { launchMode: 'none', transport },
+      bootstrap,
+    );
     bootstrap.backend = pipeCall as unknown as ICallableMemoryAccessor;
 
     const redirector = new IndirectCallRedirectorAccessor(

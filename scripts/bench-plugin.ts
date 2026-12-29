@@ -1,4 +1,4 @@
-import { createAccessor, PipeCallLoopAccessor } from 'exoproc-accessors';
+import { PipeCallAccessor, createAccessor } from 'exoproc-accessors';
 import { DetourInterceptManager } from 'exoproc-hooks';
 import { MinHook } from 'bun-minhook';
 import { defineExoprocPlugin } from 'exoproc-plugin-sdk';
@@ -141,7 +141,7 @@ const benchPlugin = defineExoprocPlugin({
         const dbg = createDebugCounter();
 
         let nthreadHost: Awaited<ReturnType<typeof createAccessor>> | undefined;
-        let pipeCall: InstanceType<typeof PipeCallLoopAccessor> | undefined;
+        let pipeCall: InstanceType<typeof PipeCallAccessor> | undefined;
         let hooks: InstanceType<typeof DetourInterceptManager> | undefined;
         let jshookHost: Awaited<ReturnType<typeof createAccessor>> | undefined;
 
@@ -267,7 +267,7 @@ const benchPlugin = defineExoprocPlugin({
           const nthreadCallOps = dbg.snapshot();
 
           dbg.reset();
-          pipeCall = new PipeCallLoopAccessor(nthreadHost, {
+          pipeCall = new PipeCallAccessor(nthreadHost, {
             launchMode: 'direct',
           });
           const tPipeInit0 = performance.now();
