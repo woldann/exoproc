@@ -4,7 +4,7 @@
     "access": "public"
   },
   "mcpName": "io.github.woldann/exoproc",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Native Windows x64 reverse engineering CLI, AOT binary, and dynamic AI MCP plugin host.",
   "main": "./dist/index.js",
   "bin": {
@@ -72,18 +72,18 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "picocolors": "^1.1.1",
     "zod": "^3.24.1",
-    "exoproc-utils": "^0.9.0",
+    "exoproc-utils": "^0.9.1",
     "exoproc-plugin-sdk": "^0.3.0",
     "bun-winapi": "^0.8.2",
-    "bun-xffi": "^0.9.0",
+    "bun-xffi": "^0.9.1",
     "bun-nthread": "^0.8.2",
-    "bun-minhook": "^0.7.2",
+    "bun-minhook": "^0.7.3",
     "bun-capstone": "^0.7.2",
-    "exoproc-accessors": "^0.9.0",
-    "exoproc-hooks": "^0.2.0",
-    "exoproc-thunks": "^0.1.1",
+    "exoproc-accessors": "^0.9.1",
+    "exoproc-hooks": "^0.2.1",
+    "exoproc-thunks": "^0.1.2",
     "exoproc-asm": "^0.7.1",
-    "win32-abi": "^0.7.3"
+    "win32-abi": "^0.7.4"
   },
   "homepage": "https://github.com/woldann/exoproc#readme",
   "repository": {

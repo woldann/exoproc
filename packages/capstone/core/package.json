@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "bun-capstone-abi": "^0.7.1",
-    "bun-xffi": "^0.9.0",
-    "exoproc-utils": "^0.9.0"
+    "bun-xffi": "^0.9.1",
+    "exoproc-utils": "^0.9.1"
   }
 }
