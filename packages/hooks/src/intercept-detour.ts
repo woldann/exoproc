@@ -189,7 +189,8 @@ export class InterceptDetourManager<
       .serve(async (hit) => {
         const wrapper = this.byInner.get(hit.hook);
         if (!wrapper || !wrapper.enabled || !wrapper.detour) {
-          const orig = await this.inner.callOriginal(hit, ...hit.args);
+          const origArgs = await this.inner.getOriginalArgs(hit);
+          const orig = await this.inner.callOriginal(hit, ...origArgs);
           await this.inner.resume(hit, orig);
           return;
         }

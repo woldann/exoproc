@@ -9,6 +9,7 @@ import {
   buildRetBytes,
   buildRetImmBytes,
   buildSpinBytes,
+  createHookBridgeThunk,
   createPipeBridgeThunk,
   defineThunk,
   encodeFarRelay,
@@ -642,5 +643,91 @@ describe('exoproc-thunks: defineThunk graph & auto-linking', () => {
     expect(spin202.prebound).toBe(false);
     await spin101.release();
     await spin202.release();
+  });
+
+  test('composes hook bridge thunks in lock and single-thread modes with pluggable locks', async () => {
+    const fakeImports: Record<string, bigint> = {
+      'kernel32!CreateFileA': 0x7ff8_0001_0001n,
+      'kernel32!ReadFile': 0x7ff8_0001_0002n,
+      'kernel32!WriteFile': 0x7ff8_0001_0003n,
+      'kernel32!CloseHandle': 0x7ff8_0001_0004n,
+      'kernel32!GetCurrentThreadId': 0x7ff8_0001_0005n,
+      'kernel32!EnterCriticalSection': 0x7ff8_0001_0006n,
+      'kernel32!LeaveCriticalSection': 0x7ff8_0001_0007n,
+    };
+
+    // 1) 'lock' mode pulls shared cs_lock + cs_unlock and deduplicates them across hooks
+    const lockMem = createMockMemory(0x7000_0000n);
+    const lockReg = new ThunkRegistry(lockMem.adapter);
+    lockReg.useImportResolver((s) => fakeImports[s]);
+
+    const bLock1 = createHookBridgeThunk({
+      hookId: 1,
+      trampoline: 0x1000_0000n,
+      pipeName: '\\\\.\\pipe\\test_hook_lock',
+      handleSlotAddr: 0x7100_0000n,
+      concurrency: 'lock',
+      criticalSectionAddr: 0x7100_0008n,
+      argTypes: ['i32', 'i32'],
+      returns: 'i32',
+    });
+    const bLock2 = createHookBridgeThunk({
+      hookId: 2,
+      trampoline: 0x1000_0100n,
+      pipeName: '\\\\.\\pipe\\test_hook_lock',
+      handleSlotAddr: 0x7100_0000n,
+      concurrency: 'lock',
+      criticalSectionAddr: 0x7100_0008n,
+      argTypes: ['i32', 'i32', 'i32', 'i32', 'i32', 'i32'],
+      returns: 'i32',
+    });
+
+    const hLock1 = await lockReg.load(bLock1);
+    const allocsAfterFirst = lockMem.allocCount;
+    expect(lockReg.has('hook:cs_lock:0x71000008')).toBe(true);
+    expect(lockReg.has('hook:cs_unlock:0x71000008')).toBe(true);
+
+    const hLock2 = await lockReg.load(bLock2);
+    // 2nd hook reuses cs_lock, cs_unlock, shared_pipe, io:exact, call:dynamic, and js_dispatch
+    expect(lockMem.allocCount).toBe(allocsAfterFirst + 1);
+    // 6-arg stub is larger than 2-arg stub (exact dynamic arg capture, no fixed size)
+    expect(lockMem.allocations.get(hLock2.address)!.length).toBeGreaterThan(
+      lockMem.allocations.get(hLock1.address)!.length,
+    );
+
+    await hLock1.release();
+    await hLock2.release();
+    expect(lockReg.stats().allocated).toBe(0);
+
+    // 2) 'single-thread' mode emits zero lock/unlock thunks
+    const stMem = createMockMemory(0x7200_0000n);
+    const stReg = new ThunkRegistry(stMem.adapter);
+    stReg.useImportResolver((s) => fakeImports[s]);
+
+    const bSingle = createHookBridgeThunk({
+      hookId: 1,
+      trampoline: 0x1000_0000n,
+      pipeName: '\\\\.\\pipe\\test_hook_single',
+      handleSlotAddr: 0x7300_0000n,
+      concurrency: 'single-thread',
+      argTypes: [],
+      returns: 'i32',
+    });
+    const hSingle = await stReg.load(bSingle);
+    expect(stMem.allocCount).toBe(allocsAfterFirst - 2); // no cs_lock, no cs_unlock
+    await hSingle.release();
+    expect(stReg.stats().allocated).toBe(0);
+
+    // 3) 'lock' mode without criticalSectionAddr or custom thunks throws clearly
+    expect(() =>
+      createHookBridgeThunk({
+        hookId: 3,
+        trampoline: 0x1000_0200n,
+        pipeName: '\\\\.\\pipe\\test_hook_invalid',
+        handleSlotAddr: 0x7300_0000n,
+        concurrency: 'lock',
+        argTypes: ['i32'],
+      }),
+    ).toThrow(/criticalSectionAddr/);
   });
 });

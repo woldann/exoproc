@@ -203,7 +203,7 @@ Packages in the monorepo version independently using `scripts/bump-changed.ts`:
 - **Command:** `bun run bump:changed` (or `bun run bump:changed --dry-run`).
 - **Intelligence:** Inspects `git status --porcelain` and `git diff HEAD~1 HEAD`, mapping changed source files and package-specific test suites (`tests/<package>/*`) to their owning package.
 - **Surgical Bumps:** Only packages with real code or test changes have their version bumped (`patch`, or `--type=minor|major`). Untouched packages keep their current stable version. The Monorepo Root version tracks root workspace configuration changes.
-- **CI / Publishing:** Direct publish via `changeset publish` respects each package's independent version.
+- **CI / Publishing:** Direct publish via `scripts/publish-packages.ts` (`bun publish --access public` in topological order) respects each package's independent version.
 
 ### Testing
 

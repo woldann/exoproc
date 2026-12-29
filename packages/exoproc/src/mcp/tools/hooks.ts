@@ -1,4 +1,5 @@
 import { MinHook, type MinHookInstance } from 'bun-minhook';
+import type { HookConcurrencyMode } from 'exoproc-thunks';
 import {
   asDetourHookManager,
   asInterceptHookManager,
@@ -120,12 +121,15 @@ function getNativeManager(
 function getOrCreateInterceptRuntime(
   pid: number,
   engine: HookEngine,
+  concurrency?: HookConcurrencyMode,
 ): InterceptRuntime {
   const key = runtimeKey(pid, engine);
   let rt = activeInterceptRuntimes.get(key);
   if (rt) return rt;
 
-  const manager = asInterceptHookManager(createDetourEngine(engine, pid));
+  const manager = asInterceptHookManager(createDetourEngine(engine, pid), {
+    concurrency,
+  });
   const hooksById = new Map<number, ActiveJsHookRecord>();
 
   const servePromise = manager
@@ -345,6 +349,8 @@ export interface InstallHookOptions {
   handler?: string;
   /** Optional explicit override (`'minhook'`, default `'minhook'`). */
   engine?: HookEngine;
+  /** Target-side hook concurrency mode (`'lock'` default, or `'single-thread'`). */
+  concurrency?: HookConcurrencyMode;
   /** Optional explicit argument C types (auto-inferred from `win32-abi` when omitted). */
   args?: string[];
   /** Optional explicit return C type (auto-inferred from `win32-abi` when omitted). */
@@ -448,7 +454,7 @@ export async function installHook(options: InstallHookOptions): Promise<{
     );
   }
 
-  const rt = getOrCreateInterceptRuntime(pid, engine);
+  const rt = getOrCreateInterceptRuntime(pid, engine, options.concurrency);
 
   let handlerFn: ActiveJsHookRecord['handler'] | undefined;
   if (rawHandler) {

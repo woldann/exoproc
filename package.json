@@ -56,12 +56,11 @@
     "bump": "bun run scripts/bump-changed.ts",
     "bump:changed": "bun run scripts/bump-changed.ts",
     "release": "bun run build && bun run scripts/compile.ts",
-    "release:npm": "bun run build && changeset publish --no-git-tag",
+    "release:npm": "bun run build && bun run scripts/publish-packages.ts",
     "prepare": "husky",
     "postinstall": "bun run deps"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.27.1",
     "@commitlint/cli": "^20.5.0",
     "@commitlint/config-conventional": "^20.5.0",
     "@types/bun": "latest",

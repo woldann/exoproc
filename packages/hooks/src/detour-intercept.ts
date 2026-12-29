@@ -1,4 +1,3 @@
-import net from 'node:net';
 import * as Native from 'bun-winapi';
 import {
   createAccessorMemoryAdapter,
@@ -7,9 +6,11 @@ import {
   HOOK_ACTION,
   HOOK_CALL_HEADER_SIZE,
   HOOK_CALL_ORIG_HEADER_SIZE,
-  HOOK_HIT_HEADER_SIZE,
+  HOOK_FRAME_TYPE,
+  HOOK_HIT_SIZE,
   HOOK_RESUME_SIZE,
   HOOK_SUBTYPE,
+  type HookConcurrencyMode,
   type ThunkHandle,
 } from 'exoproc-thunks';
 import {
@@ -26,29 +27,24 @@ import {
   IndirectPipeCallHostAccessor,
   LockableMiddlewareAccessor,
 } from 'exoproc-accessors';
-import {
-  encodeFrame,
-  FrameDecoder,
-  FrameType,
-  resolvePipeEndpoint,
-} from 'exoproc-utils';
 
-const TLS_OUT_OF_INDEXES = 0xffffffff;
-let nextManagerSeq = 1;
+/**
+ * Target-side shared RW block layout (64 bytes):
+ * - `[0..7]`  : cached single pipe `HANDLE` (`0` until first hit)
+ * - `[8..47]` : `RTL_CRITICAL_SECTION` (40 bytes on Win64, used when `concurrency === 'lock'`)
+ */
+const TARGET_STATE_SIZE = 64;
+const CRITICAL_SECTION_OFFSET = 8n;
 
 export interface DetourInterceptOptions {
-  /**
-   * Optional shared NamedPipe name or path (defaults to a unique per-process
-   * pipe). Every thread opens its own independent connection on this name so
-   * concurrent hits stay lock-free without creating a pipe per hook.
-   */
+  /** Optional custom pipe name forwarded to `PipeCallAccessor`. */
   pipeName?: string;
+  /** Target-side concurrency mode (`'lock'` default, or `'single-thread'`). */
+  concurrency?: HookConcurrencyMode;
 }
 
 /**
  * `nhook`-style handle wrapping any underlying `DetourHook` (e.g. `MinHook`).
- * Calling `hook.enable()` installs the `exoproc-thunks` NamedPipe bridge
- * automatically — no detour argument required.
  */
 export class DetourInterceptHook<
   TInner extends Native.DetourHook = Native.DetourHook,
@@ -75,14 +71,13 @@ export class DetourInterceptHook<
 export interface DetourInterceptHit<
   TInner extends Native.DetourHook = Native.DetourHook,
 > extends Native.HookPoolResult<DetourInterceptHook<TInner>> {
-  /** @internal Socket dedicated to the calling thread's pipe connection. */
-  readonly _socket: net.Socket;
-  /** @internal Pending `ORIG_RESULT` resolver while `callOriginal` is in flight. */
-  _pendingOrig?: {
-    resolve: (value: bigint) => void;
-    reject: (err: Error) => void;
-  };
-  /** @internal Whether `resume()` has already been sent for this hit. */
+  readonly argCount: number;
+  readonly argsPtr: bigint;
+  /** @internal */
+  _cachedArgs?: bigint[];
+  /** @internal */
+  _inFlight?: boolean;
+  /** @internal */
   _resumed: boolean;
 }
 
@@ -116,9 +111,8 @@ function installKernel32ImportResolver(
 
 /**
  * Adapts any detour-based `HookManager` (such as `MinHook`) into the
- * `nhook`-style `PollableHookManager` + `InterceptHookManager` API using
- * `exoproc-thunks` and a single multi-instance NamedPipe endpoint (one TLS pipe
- * `HANDLE` per target thread — lock-free and deadlock-free).
+ * `PollableHookManager` + `InterceptHookManager` API on top of a single
+ * persistent `IndirectPipeCallHostAccessor` (`PipeCallAccessor` owns the pipe).
  */
 export class DetourInterceptManager<
   TInner extends Native.DetourHook = Native.DetourHook,
@@ -134,32 +128,22 @@ export class DetourInterceptManager<
     >
 {
   public readonly inner: Native.HookManager<TInner>;
-  public readonly pipePath: string;
+  public readonly concurrency: HookConcurrencyMode;
 
+  private readonly host: IndirectPipeCallHostAccessor;
+  private readonly gate: LockableMiddlewareAccessor;
+  private readonly hitBackend: RemoteMemoryAccessor;
   private readonly hooksById = new Map<number, DetourInterceptHook<TInner>>();
-  private readonly threadHosts = new Map<
-    number,
-    {
-      host: IndirectPipeCallHostAccessor;
-      gate: LockableMiddlewareAccessor;
-      activeHit?: DetourInterceptHit<TInner>;
-    }
-  >();
-  private readonly sockets = new Set<net.Socket>();
-  private readonly activeHitsBySocket = new Map<
-    net.Socket,
-    DetourInterceptHit<TInner>[]
-  >();
+  private readonly activeHits: DetourInterceptHit<TInner>[] = [];
   private readonly hitQueue: DetourInterceptHit<TInner>[] = [];
   private readonly waiters: Array<{
     resolve: () => void;
     reject: (err: Error) => void;
   }> = [];
 
-  private server: net.Server | null = null;
-  private hitBackend: RemoteMemoryAccessor | null = null;
-  private tlsSlot: number | null = null;
-  private tlsOwner: ICallableMemoryAccessor | null = null;
+  private targetStateAddr: bigint | null = null;
+  private stateOwner: ICallableMemoryAccessor | null = null;
+  private criticalSectionInitialized = false;
   private nextHookId = 1;
   private nextHitId = 1;
   private closed = false;
@@ -170,11 +154,62 @@ export class DetourInterceptManager<
   ) {
     super(inner.pid);
     this.inner = inner;
-    const resolved = resolvePipeEndpoint(
-      options.pipeName ??
-        `exoproc_hooks_${inner.pid}_${process.pid}_${nextManagerSeq++}`,
-    );
-    this.pipePath = resolved.pipePath;
+    this.concurrency = options.concurrency ?? 'lock';
+
+    this.hitBackend = new RemoteMemoryAccessor(inner.pid);
+    this.host = new IndirectPipeCallHostAccessor(this.hitBackend, {
+      launchMode: 'none',
+      pipeName: options.pipeName,
+    });
+    this.gate = new LockableMiddlewareAccessor(this.host, {
+      locked: true,
+      reason: 'no hook callback currently active',
+    });
+
+    this.host.pipeCall.onFrame((frame) => {
+      if (
+        frame.type !== HOOK_FRAME_TYPE.CALLBACK_REQ ||
+        frame.payload.length < HOOK_HIT_SIZE ||
+        frame.payload.readUInt8(0) !== HOOK_SUBTYPE.HIT
+      ) {
+        return;
+      }
+      const hookId = frame.payload.readUInt32LE(4);
+      const hook = this.hooksById.get(hookId);
+      if (!hook) return;
+
+      const hit: DetourInterceptHit<TInner> = {
+        id: this.nextHitId++,
+        threadId: frame.payload.readUInt32LE(8),
+        hook,
+        argCount: frame.payload.readUInt32LE(12),
+        argsPtr: frame.payload.readBigUInt64LE(16),
+        args: [],
+        memory: this.gate,
+        _resumed: false,
+      };
+      this.activeHits.push(hit);
+      this.gate.unlock();
+      this.hitQueue.push(hit);
+      for (const w of this.waiters.splice(0, this.waiters.length)) {
+        w.resolve();
+      }
+    });
+
+    this.host.pipeCall.onDisconnect(() => {
+      this.activeHits.length = 0;
+      this.gate.lock('hook pipe disconnected');
+    });
+  }
+
+  /** Pipe path owned by the underlying `PipeCallAccessor`. */
+  public get pipePath(): string {
+    return this.host.pipeCall.pipePath;
+  }
+
+  /** Single persistent host accessor shared across all hook callbacks. */
+  public get memory(): IMemoryAccessor {
+    return this.gate;
   }
 
   public async create(
@@ -205,12 +240,13 @@ export class DetourInterceptManager<
     const callable = memory as ICallableMemoryAccessor;
     if (typeof callable.call !== 'function') {
       throw new TypeError(
-        'DetourInterceptManager requires a callable memory accessor (for TlsAlloc and thunk setup)',
+        'DetourInterceptManager requires a callable memory accessor',
       );
     }
 
-    await this.ensureServer();
-    const tlsSlot = await this.ensureTlsSlot(callable);
+    await this.host.pipeCall.init();
+    const { handleSlotAddr, criticalSectionAddr } =
+      await this.ensureTargetState(callable);
 
     if (!hook.bridgeHandle) {
       installKernel32ImportResolver(callable);
@@ -218,13 +254,13 @@ export class DetourInterceptManager<
         ? [...hook.target.args]
         : [];
       const returns: CTypeOrString = hook.target.returns ?? 'ptr';
-      const trampoline = getTrampolineAddress(hook.inner);
-
       const bridgeDef = createHookBridgeThunk({
         hookId: hook.hookId,
-        trampoline,
+        trampoline: getTrampolineAddress(hook.inner),
         pipeName: this.pipePath,
-        tlsSlot,
+        handleSlotAddr,
+        concurrency: this.concurrency,
+        criticalSectionAddr,
         argTypes,
         returns,
       });
@@ -276,57 +312,55 @@ export class DetourInterceptManager<
     this.forget(hook.address);
   }
 
-  /** Drains all currently queued hook hits without suspending target threads. */
   public async poll(): Promise<DetourInterceptHit<TInner>[]> {
     if (this.hitQueue.length === 0) return [];
     return this.hitQueue.splice(0, this.hitQueue.length);
   }
 
-  /**
-   * Event-driven serve loop: wakes immediately when a `HIT` arrives over the
-   * NamedPipe (no polling delay). Stops with an error when `close()` is called.
-   */
   public override async serve(
     onHit: (hit: DetourInterceptHit<TInner>) => Promise<void> | void,
     _intervalMs?: number,
   ): Promise<never> {
     for (;;) {
       while (this.hitQueue.length > 0) {
-        const hit = this.hitQueue.shift()!;
-        await onHit(hit);
+        await onHit(this.hitQueue.shift()!);
       }
       if (this.closed) {
         throw new Error('DetourInterceptManager closed');
       }
-      await this.waitForHit();
+      await new Promise<void>((resolve, reject) => {
+        this.waiters.push({ resolve, reject });
+      });
     }
   }
 
-  /** Reads the captured raw 64-bit arguments from a hook hit (zero round-trip). */
+  /** Lazily reads original 64-bit arguments from the target stack (`hit.argsPtr`). */
   public async getOriginalArgs(
     hit: DetourInterceptHit<TInner>,
     count?: number,
   ): Promise<bigint[]> {
-    return count === undefined ? [...hit.args] : hit.args.slice(0, count);
+    if (hit._cachedArgs === undefined) {
+      if (hit.argCount === 0 || hit.argsPtr === 0n) {
+        hit._cachedArgs = [];
+      } else {
+        const raw = await hit.memory.read(hit.argsPtr, hit.argCount * 8);
+        const loaded: bigint[] = new Array(hit.argCount);
+        for (let i = 0; i < hit.argCount; i++) {
+          loaded[i] = raw.readBigUInt64LE(i * 8);
+        }
+        hit._cachedArgs = loaded;
+        hit.args.push(...loaded);
+      }
+    }
+    return count === undefined
+      ? [...hit._cachedArgs]
+      : hit._cachedArgs.slice(0, count);
   }
 
-  /**
-   * Invokes the original hooked function (`trampoline`) on the **exact** hit
-   * thread with optional modified arguments, returning the raw 64-bit result.
-   */
   public async callOriginal(
     hit: DetourInterceptHit<TInner>,
     ...args: AddressLike[]
   ): Promise<bigint> {
-    if (hit._resumed) {
-      throw new Error(`Hook hit ${hit.id} has already been resumed`);
-    }
-    if (hit._pendingOrig) {
-      throw new Error(
-        `Hook hit ${hit.id} already has a callOriginal() in flight`,
-      );
-    }
-
     const argValues = args.map(normalizeArgValue);
     const payload = Buffer.alloc(
       HOOK_CALL_ORIG_HEADER_SIZE + argValues.length * 8,
@@ -339,39 +373,14 @@ export class DetourInterceptManager<
         HOOK_CALL_ORIG_HEADER_SIZE + i * 8,
       );
     }
-
-    const frame = encodeFrame(FrameType.CALLBACK_RES, hit.id, payload);
-    return await new Promise<bigint>((resolve, reject) => {
-      hit._pendingOrig = { resolve, reject };
-      hit._socket.write(frame, (err) => {
-        if (err && hit._pendingOrig) {
-          const pending = hit._pendingOrig;
-          hit._pendingOrig = undefined;
-          pending.reject(err);
-        }
-      });
-    });
+    return await this.runHitAction(hit, payload);
   }
 
-  /**
-   * Invokes an arbitrary function (`fnAddress`) on the **exact** hit thread
-   * over the active NamedPipe RPC loop (`HOOK_ACTION.CALL`), with zero
-   * `nthread` hijack overhead.
-   */
   public async callOnHit(
     hit: DetourInterceptHit<TInner>,
     fnAddress: AddressLike | bigint,
     ...args: AddressLike[]
   ): Promise<bigint> {
-    if (hit._resumed) {
-      throw new Error(`Hook hit ${hit.id} has already been resumed`);
-    }
-    if (hit._pendingOrig) {
-      throw new Error(
-        `Hook hit ${hit.id} already has a call/callOriginal() in flight`,
-      );
-    }
-
     const fnAddr =
       typeof fnAddress === 'bigint'
         ? BigInt.asUintN(64, fnAddress)
@@ -384,63 +393,32 @@ export class DetourInterceptManager<
     for (let i = 0; i < argValues.length; i++) {
       payload.writeBigUInt64LE(argValues[i]!, HOOK_CALL_HEADER_SIZE + i * 8);
     }
-
-    const frame = encodeFrame(FrameType.CALLBACK_RES, hit.id, payload);
-    return await new Promise<bigint>((resolve, reject) => {
-      hit._pendingOrig = { resolve, reject };
-      hit._socket.write(frame, (err) => {
-        if (err && hit._pendingOrig) {
-          const pending = hit._pendingOrig;
-          hit._pendingOrig = undefined;
-          pending.reject(err);
-        }
-      });
-    });
+    return await this.runHitAction(hit, payload);
   }
 
-  /** Unblocks the hooked thread with `returnValue` (raw 64-bit GPR/XMM bits). */
   public async resume(
     hit: DetourInterceptHit<TInner>,
     returnValue: bigint = 0n,
   ): Promise<void> {
     if (hit._resumed) return;
-    if (hit._pendingOrig) {
+    if (hit._inFlight) {
       throw new Error(
         `Cannot resume hit ${hit.id} while callOriginal() is in flight`,
       );
     }
     hit._resumed = true;
-    const stack = this.activeHitsBySocket.get(hit._socket);
-    if (stack) {
-      const idx = stack.lastIndexOf(hit);
-      if (idx !== -1) stack.splice(idx, 1);
-      if (stack.length === 0) {
-        this.activeHitsBySocket.delete(hit._socket);
-      }
-    }
-    const entry = this.threadHosts.get(hit.threadId);
-    if (entry) {
-      const remaining =
-        stack && stack.length > 0 ? stack[stack.length - 1] : undefined;
-      if (remaining) {
-        entry.activeHit = remaining;
-      } else {
-        entry.activeHit = undefined;
-        entry.gate.lock(`thread ${hit.threadId} resumed`);
-      }
+    const idx = this.activeHits.lastIndexOf(hit);
+    if (idx !== -1) this.activeHits.splice(idx, 1);
+    if (this.activeHits.length === 0) {
+      this.gate.lock(`thread ${hit.threadId} resumed`);
     }
 
     const payload = Buffer.alloc(HOOK_RESUME_SIZE);
     payload.writeUInt8(HOOK_ACTION.RESUME, 0);
     payload.writeBigUInt64LE(BigInt.asUintN(64, returnValue), 8);
-
-    const frame = encodeFrame(FrameType.CALLBACK_RES, hit.id, payload);
-    await new Promise<void>((resolve, reject) => {
-      hit._socket.write(frame, (err) => (err ? reject(err) : resolve()));
-    });
+    this.host.pipeCall.sendFrame(HOOK_FRAME_TYPE.CALLBACK_RES, payload, hit.id);
   }
 
-  /** Destroys all hooks, closes the NamedPipe server, and releases the TLS slot. */
   public async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -450,218 +428,91 @@ export class DetourInterceptManager<
     }
 
     await this.destroyAll();
+    this.activeHits.length = 0;
+    this.gate.lock('DetourInterceptManager closed');
 
-    for (const sock of this.sockets) {
-      sock.destroy();
+    try {
+      await this.host.deinit();
+    } catch {
+      // target may have already exited
     }
-    this.sockets.clear();
-    this.activeHitsBySocket.clear();
+    this.hitBackend.close();
 
-    if (this.server) {
-      const server = this.server;
-      this.server = null;
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    if (this.targetStateAddr !== null && this.stateOwner) {
+      const stateAddr = this.targetStateAddr;
+      const owner = this.stateOwner;
+      const deleteCs = this.criticalSectionInitialized;
+      this.targetStateAddr = null;
+      this.stateOwner = null;
+      this.criticalSectionInitialized = false;
 
-    for (const entry of this.threadHosts.values()) {
-      entry.activeHit = undefined;
-      entry.gate.lock('DetourInterceptManager closed');
       try {
-        await entry.host.deinit();
-      } catch {
-        // target may have already exited
-      }
-    }
-    this.threadHosts.clear();
-
-    if (this.hitBackend) {
-      this.hitBackend.close();
-      this.hitBackend = null;
-    }
-
-    if (this.tlsSlot !== null && this.tlsOwner) {
-      const slot = this.tlsSlot;
-      const owner = this.tlsOwner;
-      this.tlsSlot = null;
-      this.tlsOwner = null;
-      try {
-        await owner.call(Kernel32Impl.TlsFree, slot);
+        const hPipe = (await owner.read(stateAddr, 8)).readBigUInt64LE(0);
+        if (hPipe !== 0n) {
+          await owner.call(Kernel32Impl.CloseHandle, hPipe);
+        }
+        if (deleteCs) {
+          await owner.call(
+            Kernel32Impl.DeleteCriticalSection,
+            stateAddr + CRITICAL_SECTION_OFFSET,
+          );
+        }
+        await owner.free(stateAddr);
       } catch {
         // target may have already exited
       }
     }
   }
 
-  private waitForHit(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.waiters.push({ resolve, reject });
-    });
-  }
-
-  private notifyWaiters(): void {
-    if (this.waiters.length === 0) return;
-    const list = this.waiters.splice(0, this.waiters.length);
-    for (const w of list) w.resolve();
-  }
-
-  private async ensureTlsSlot(
-    callable: ICallableMemoryAccessor,
-  ): Promise<number> {
-    if (this.tlsSlot !== null) return this.tlsSlot;
-    const raw = await callable.call(Kernel32Impl.TlsAlloc);
-    const slot = Number(raw) >>> 0;
-    if (slot === TLS_OUT_OF_INDEXES) {
+  private async runHitAction(
+    hit: DetourInterceptHit<TInner>,
+    payload: Buffer,
+  ): Promise<bigint> {
+    if (hit._resumed) {
+      throw new Error(`Hook hit ${hit.id} has already been resumed`);
+    }
+    if (hit._inFlight) {
       throw new Error(
-        'TlsAlloc() failed in target process (TLS_OUT_OF_INDEXES)',
+        `Hook hit ${hit.id} already has a call/callOriginal() in flight`,
       );
     }
-    this.tlsSlot = slot;
-    this.tlsOwner = callable;
-    return slot;
-  }
-
-  private async ensureServer(): Promise<void> {
-    if (this.server) return;
-    const server = net.createServer((socket) => this.handleConnection(socket));
-    this.server = server;
-
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(this.pipePath, () => {
-        server.removeListener('error', reject);
-        resolve();
-      });
-    });
-  }
-
-  private handleConnection(socket: net.Socket): void {
-    this.sockets.add(socket);
-    const decoder = new FrameDecoder();
-
-    socket.on('data', (chunk: Buffer) => {
-      let frames;
-      try {
-        frames = decoder.push(chunk);
-      } catch {
-        socket.destroy();
-        return;
-      }
-      for (const frame of frames) {
-        if (frame.type !== FrameType.CALLBACK_REQ) continue;
-        this.handleCallbackFrame(socket, frame.payload);
-      }
-    });
-
-    const cleanup = () => {
-      this.sockets.delete(socket);
-      const stack = this.activeHitsBySocket.get(socket);
-      if (stack) {
-        this.activeHitsBySocket.delete(socket);
-        for (const active of stack) {
-          const entry = this.threadHosts.get(active.threadId);
-          if (entry && entry.activeHit === active) {
-            entry.activeHit = undefined;
-            entry.gate.lock(`thread ${active.threadId} pipe disconnected`);
-          }
-          if (active._pendingOrig) {
-            const pending = active._pendingOrig;
-            active._pendingOrig = undefined;
-            pending.reject(new Error('Hook pipe disconnected'));
-          }
-        }
-      }
-    };
-    socket.on('close', cleanup);
-    socket.on('error', cleanup);
-  }
-
-  private handleCallbackFrame(socket: net.Socket, payload: Buffer): void {
-    if (payload.length < HOOK_HIT_HEADER_SIZE) return;
-    const subType = payload.readUInt8(0);
-
-    if (subType === HOOK_SUBTYPE.HIT) {
-      const hookId = payload.readUInt32LE(4);
-      const tid = payload.readUInt32LE(8);
-      const argCount = payload.readUInt32LE(12);
-      const hook = this.hooksById.get(hookId);
-      if (!hook) return;
-
-      const args: bigint[] = [];
-      for (let i = 0; i < argCount; i++) {
-        const off = HOOK_HIT_HEADER_SIZE + i * 8;
-        if (off + 8 > payload.length) break;
-        args.push(payload.readBigUInt64LE(off));
-      }
-
-      if (!this.hitBackend) {
-        this.hitBackend = new RemoteMemoryAccessor(this.pid);
-      }
-      let entry = this.threadHosts.get(tid);
-      if (!entry) {
-        const entryRef: {
-          host: IndirectPipeCallHostAccessor;
-          gate: LockableMiddlewareAccessor;
-          activeHit?: DetourInterceptHit<TInner>;
-        } = {} as {
-          host: IndirectPipeCallHostAccessor;
-          gate: LockableMiddlewareAccessor;
-          activeHit?: DetourInterceptHit<TInner>;
-        };
-        const host = new IndirectPipeCallHostAccessor(this.hitBackend, {
-          call: (fnAddr, callArgs) => {
-            const current = entryRef.activeHit;
-            if (!current) {
-              throw new Error(`Thread ${tid} is not currently in a hook hit`);
-            }
-            return this.callOnHit(
-              current,
-              fnAddr,
-              ...(callArgs as AddressLike[]),
-            );
-          },
-        });
-        entryRef.host = host;
-        entryRef.gate = new LockableMiddlewareAccessor(host, {
-          locked: true,
-          reason: `thread ${tid} not in hook callback`,
-        });
-        entry = entryRef;
-        this.threadHosts.set(tid, entry);
-      }
-      const hit: DetourInterceptHit<TInner> = {
-        id: this.nextHitId++,
-        threadId: tid,
-        hook,
-        args,
-        memory: entry.gate,
-        _socket: socket,
-        _resumed: false,
-      };
-      entry.activeHit = hit;
-      entry.gate.unlock();
-      let stack = this.activeHitsBySocket.get(socket);
-      if (!stack) {
-        stack = [];
-        this.activeHitsBySocket.set(socket, stack);
-      }
-      stack.push(hit);
-      this.hitQueue.push(hit);
-      this.notifyWaiters();
-      return;
+    hit._inFlight = true;
+    try {
+      return await this.host.pipeCall.sendAction(payload, hit.id);
+    } finally {
+      hit._inFlight = false;
     }
+  }
 
-    if (
-      (subType === HOOK_SUBTYPE.ORIG_RESULT ||
-        subType === HOOK_SUBTYPE.CALL_RESULT) &&
-      payload.length >= 24
-    ) {
-      const stack = this.activeHitsBySocket.get(socket);
-      const active = stack ? stack[stack.length - 1] : undefined;
-      if (active?._pendingOrig) {
-        const pending = active._pendingOrig;
-        active._pendingOrig = undefined;
-        pending.resolve(payload.readBigUInt64LE(16));
+  private async ensureTargetState(
+    callable: ICallableMemoryAccessor,
+  ): Promise<{ handleSlotAddr: bigint; criticalSectionAddr?: bigint }> {
+    if (this.targetStateAddr !== null) {
+      return {
+        handleSlotAddr: this.targetStateAddr,
+        criticalSectionAddr:
+          this.concurrency === 'lock'
+            ? this.targetStateAddr + CRITICAL_SECTION_OFFSET
+            : undefined,
+      };
+    }
+    const stateAddr = BigInt(
+      resolveAddress(await callable.alloc(TARGET_STATE_SIZE)),
+    );
+    try {
+      await callable.write(stateAddr, Buffer.alloc(TARGET_STATE_SIZE));
+      let csAddr: bigint | undefined;
+      if (this.concurrency === 'lock') {
+        csAddr = stateAddr + CRITICAL_SECTION_OFFSET;
+        await callable.call(Kernel32Impl.InitializeCriticalSection, csAddr);
+        this.criticalSectionInitialized = true;
       }
+      this.targetStateAddr = stateAddr;
+      this.stateOwner = callable;
+      return { handleSlotAddr: stateAddr, criticalSectionAddr: csAddr };
+    } catch (err) {
+      await callable.free(stateAddr).catch(() => {});
+      throw err;
     }
   }
 }

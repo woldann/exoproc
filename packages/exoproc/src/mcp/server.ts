@@ -426,7 +426,7 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .string()
         .optional()
         .describe(
-          'Native detour address/symbol (e.g. "0xba1f650070" or "kernel32.dll!GetCurrentThreadId") OR JS async function body with { args, tid, hookId, memory, callOriginal, state } plus full Win32 runner scope (structs like MSG/RECT/POINT, defines, read/write/alloc/free/readString/writeString, Win32 APIs) bound to a persistent per-thread LockableMiddlewareAccessor(IndirectPipeCallHostAccessor). `args[]` and `await callOriginal(...args)` are `BigInt` values (e.g. `return orig + 1000n` or `Number(orig) + 1000`). Omit for passive trace mode.',
+          'Native detour address/symbol (e.g. "0xba1f650070" or "kernel32.dll!GetCurrentThreadId") OR JS async function body with { args, tid, hookId, memory, callOriginal, state } plus full Win32 runner scope (structs like MSG/RECT/POINT, defines, read/write/alloc/free/readString/writeString, Win32 APIs) bound to a persistent shared LockableMiddlewareAccessor(IndirectPipeCallHostAccessor). `args[]` and `await callOriginal(...args)` are `BigInt` values (e.g. `return orig + 1000n` or `Number(orig) + 1000`). Omit for passive trace mode.',
         ),
       engine: z
         .enum(['minhook'])
@@ -434,6 +434,12 @@ function buildServerWithHost(host: PluginHost): McpServer {
         .default('minhook')
         .describe(
           'Underlying detour hook engine to use (defaults to "minhook").',
+        ),
+      concurrency: z
+        .enum(['lock', 'single-thread'])
+        .optional()
+        .describe(
+          'Target-side hook concurrency mode: "lock" (default, CRITICAL_SECTION serialized) or "single-thread" (lock-free fast path).',
         ),
       args: z
         .array(z.string())

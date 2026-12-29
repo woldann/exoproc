@@ -20,6 +20,8 @@ export type { PipeBridgeOptions } from './pipe-bridge.js';
 export { createPipeCallLoopThunk } from './pipe-call-loop.js';
 export type { PipeCallLoopThunkOptions } from './pipe-call-loop.js';
 export {
+  createCriticalSectionLockThunk,
+  createCriticalSectionUnlockThunk,
   createHookBridgeThunk,
   createHookDispatchThunk,
   createHookPipeThunk,
@@ -27,13 +29,15 @@ export {
   HOOK_CALL_HEADER_SIZE,
   HOOK_CALL_ORIG_HEADER_SIZE,
   HOOK_FRAME_TYPE,
-  HOOK_HIT_HEADER_SIZE,
+  HOOK_HIT_SIZE,
   HOOK_ORIG_RESULT_SIZE,
   HOOK_RESUME_SIZE,
   HOOK_SUBTYPE,
 } from './hook-bridge.js';
 export type {
+  HookBridgeBaseOptions,
   HookBridgeThunkOptions,
+  HookConcurrencyMode,
   HookDispatchThunkOptions,
   HookPipeThunkOptions,
 } from './hook-bridge.js';

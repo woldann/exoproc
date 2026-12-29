@@ -77,6 +77,10 @@ export const Kernel32Definitions = {
   TlsFree: { args: [CType.DWORD], returns: CType.BOOL },
   TlsGetValue: { args: [CType.DWORD], returns: CType.ptr },
   TlsSetValue: { args: [CType.DWORD, CType.ptr], returns: CType.BOOL },
+  InitializeCriticalSection: { args: [CType.ptr], returns: CType.void },
+  EnterCriticalSection: { args: [CType.ptr], returns: CType.void },
+  LeaveCriticalSection: { args: [CType.ptr], returns: CType.void },
+  DeleteCriticalSection: { args: [CType.ptr], returns: CType.void },
   GetThreadId: { args: [CType.HANDLE], returns: CType.DWORD },
   OpenThread: {
     args: [CType.DWORD, CType.BOOL, CType.DWORD],

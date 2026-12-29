@@ -20,6 +20,7 @@ import {
   generatePipeName,
   toWindowsPipePath,
   type ByteTransport,
+  type WireFrame,
 } from 'exoproc-utils';
 import {
   HOOK_ACTION,
@@ -31,30 +32,20 @@ import {
   type ThunkHandle,
 } from 'exoproc-thunks';
 
-/**
- * Low-level RPC transport implemented by a command loop already running inside
- * a target thread (e.g. `DetourInterceptManager` while a hook hit is parked).
- */
-export interface PipeCallTransport {
-  /** Invokes `fnAddress` with raw 64-bit GPR arguments on the waiting thread. */
-  call(fnAddress: bigint, args: readonly bigint[]): Promise<bigint>;
-}
-
 export type PipeCallLaunchMode = 'none' | 'direct' | 'create-thread';
 
 export interface PipeCallAccessorOptions {
   /**
-   * How the target-side call loop is started during `init()`:
-   * - `'none'` (default when `transport` is provided): loop is already running
-   *   in the target (e.g. inside a `jshook` callback) — zero setup or injection.
-   * - `'direct'` (default when no `transport` is provided): opens a NamedPipe
-   *   and enters the loop once via `backend.call()` (zero `CreateThread`).
-   * - `'create-thread'`: opens a NamedPipe and spawns a dedicated target thread
-   *   via `CreateThread` so the hijacked thread can be released.
+   * How the target-side call loop is managed during `init()`:
+   * - `'direct'` (default): opens a NamedPipe server, injects
+   *   `createPipeCallLoopThunk`, and enters it once via `backend.call()`.
+   * - `'create-thread'`: same, but spawns a dedicated target thread via
+   *   `CreateThread` so the hijacked thread can be released.
+   * - `'none'`: opens the NamedPipe server only (no thunk injection, no thread
+   *   launch) so an already-installed target bridge (e.g. `jshook`) can connect
+   *   to `pipePath` lazily.
    */
   readonly launchMode?: PipeCallLaunchMode;
-  /** Pre-connected `PipeCallTransport` (implies `launchMode: 'none'`). */
-  readonly transport?: PipeCallTransport;
   /** Optional custom Windows NamedPipe name or `\\.\pipe\...` path. */
   readonly pipeName?: string;
   /** Maximum argument count supported per RPC call (default: `8`). */
@@ -158,11 +149,13 @@ export function netSocketToTransport(socket: net.Socket): ByteTransport {
 }
 
 /**
- * Unified NamedPipe RPC call accessor controlled by `launchMode`:
- * - `'direct'` (default) / `'create-thread'`: opens a NamedPipe server, injects
- *   `createPipeCallLoopThunk`, runs the target loop, and calls over `FrameChannel`.
- * - `'none'` (default when given a `PipeCallTransport`, e.g. `jshook`): uses the
- *   already-active target loop with zero setup or injection.
+ * Single owner of the Windows NamedPipe RPC server and `FrameChannel`.
+ *
+ * Controlled by `launchMode`:
+ * - `'direct'` (default): injects `createPipeCallLoopThunk` and runs it via `backend.call()`.
+ * - `'create-thread'`: injects `createPipeCallLoopThunk` and spawns a thread via `CreateThread`.
+ * - `'none'`: only listens on `pipePath` so an external target bridge (e.g. `jshook`)
+ *   can connect and exchange `CALLBACK_REQ` / `CALLBACK_RES` frames on the same pipe.
  */
 export class PipeCallAccessor
   extends InittableMiddlewareAccessor
@@ -174,9 +167,14 @@ export class PipeCallAccessor
   public readonly timeoutMs: number;
 
   private readonly ownsBackend: boolean;
-  private activeTransport?: PipeCallTransport;
+  private readonly frameListeners = new Set<(frame: WireFrame) => void>();
+  private readonly disconnectListeners = new Set<() => void>();
   private server?: net.Server;
   private channel?: FrameChannel;
+  private pendingResult?: {
+    resolve: (value: bigint) => void;
+    reject: (err: Error) => void;
+  };
   private loopThunk?: ThunkHandle;
   private remoteThreadHandle?: bigint;
   private directThreadPromise?: Promise<CCallResult>;
@@ -184,7 +182,7 @@ export class PipeCallAccessor
 
   constructor(
     pidOrBackend: number | IMemoryAccessor,
-    optionsOrTransport: PipeCallAccessorOptions | PipeCallTransport = {},
+    options: PipeCallAccessorOptions = {},
     root?: IHostAccessor,
   ) {
     const ownsBackend = typeof pidOrBackend === 'number';
@@ -194,25 +192,7 @@ export class PipeCallAccessor
     super(backend as ICallableMemoryAccessor, root as IHostAccessor);
 
     this.ownsBackend = ownsBackend;
-    const isDirectTransport = (
-      v: PipeCallAccessorOptions | PipeCallTransport,
-    ): v is PipeCallTransport => 'call' in v && typeof v.call === 'function';
-    const options: PipeCallAccessorOptions = isDirectTransport(
-      optionsOrTransport,
-    )
-      ? { launchMode: 'none', transport: optionsOrTransport }
-      : optionsOrTransport;
-
-    this.launchMode =
-      options.launchMode ?? (options.transport ? 'none' : 'direct');
-    if (options.transport) {
-      this.activeTransport = options.transport;
-    } else if (this.launchMode === 'none') {
-      throw new Error(
-        "PipeCallAccessor with launchMode: 'none' requires a PipeCallTransport.",
-      );
-    }
-
+    this.launchMode = options.launchMode ?? 'direct';
     this.pipePath = toWindowsPipePath(
       options.pipeName ?? generatePipeName('exoproc_call'),
     );
@@ -220,10 +200,57 @@ export class PipeCallAccessor
     this.timeoutMs = options.timeoutMs ?? 5000;
   }
 
-  protected override async onInit(): Promise<void> {
-    if (this.launchMode === 'none') return;
+  /** Whether a target/client socket is currently connected on this pipe. */
+  public get isConnected(): boolean {
+    return this.channel !== undefined && !this.channel.isClosed;
+  }
 
-    const callable = this.backend as unknown as ICallableMemoryAccessor;
+  /** Subscribes to unsolicited frames received over the active pipe connection. */
+  public onFrame(listener: (frame: WireFrame) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => this.frameListeners.delete(listener);
+  }
+
+  /** Subscribes to pipe disconnect events. */
+  public onDisconnect(listener: () => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => this.disconnectListeners.delete(listener);
+  }
+
+  /** Sends a raw frame over the active pipe connection. */
+  public sendFrame(type: number, payload: Uint8Array, reqId = 0): void {
+    if (!this.channel || this.channel.isClosed) {
+      throw new Error('PipeCallAccessor is not connected');
+    }
+    this.channel.send(type, payload, reqId);
+  }
+
+  /**
+   * Sends a `CALLBACK_RES` action payload (`CALL` / `CALL_ORIGINAL`) and awaits
+   * the target's `CALL_RESULT` / `ORIG_RESULT` 64-bit return value.
+   */
+  public sendAction(payload: Uint8Array, reqId = 0): Promise<bigint> {
+    if (!this.channel || this.channel.isClosed) {
+      return Promise.reject(new Error('PipeCallAccessor is not connected'));
+    }
+    if (this.pendingResult) {
+      return Promise.reject(
+        new Error('PipeCallAccessor already has an action in flight'),
+      );
+    }
+    const channel = this.channel;
+    return new Promise<bigint>((resolve, reject) => {
+      this.pendingResult = { resolve, reject };
+      try {
+        channel.send(FrameType.CALLBACK_RES, payload, reqId);
+      } catch (err) {
+        this.pendingResult = undefined;
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  protected override async onInit(): Promise<void> {
     let resolveConn!: (socket: net.Socket) => void;
     let rejectConn!: (err: Error) => void;
     const connected = new Promise<net.Socket>((resolve, reject) => {
@@ -231,7 +258,14 @@ export class PipeCallAccessor
       rejectConn = reject;
     });
 
-    const server = net.createServer((socket) => resolveConn(socket));
+    let connResolved = false;
+    const server = net.createServer((socket) => {
+      this.attachSocket(socket);
+      if (!connResolved) {
+        connResolved = true;
+        resolveConn(socket);
+      }
+    });
     this.server = server;
 
     let connTimer: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +278,10 @@ export class PipeCallAccessor
         });
       });
 
+      // In 'none' mode the listener stays open until the external bridge connects.
+      if (this.launchMode === 'none') return;
+
+      const callable = this.backend as unknown as ICallableMemoryAccessor;
       const registry = getThunkRegistry(callable);
       registry.useImportResolver((spec) => {
         if (!spec.startsWith('kernel32!')) return undefined;
@@ -299,41 +337,9 @@ export class PipeCallAccessor
         );
       }, this.timeoutMs);
 
-      const socket = await connected;
+      await connected;
       clearTimeout(connTimer);
       connTimer = undefined;
-
-      const channel = new FrameChannel(netSocketToTransport(socket), {
-        timeoutMs: this.timeoutMs,
-      });
-      this.channel = channel;
-      this.activeTransport = {
-        call: (fnAddr, args) =>
-          this.enqueue(async () => {
-            const payload = Buffer.alloc(
-              HOOK_CALL_HEADER_SIZE + args.length * 8,
-            );
-            payload.writeUInt8(HOOK_ACTION.CALL, 0);
-            payload.writeUInt32LE(args.length, 4);
-            payload.writeBigUInt64LE(fnAddr, 8);
-            for (let i = 0; i < args.length; i++) {
-              payload.writeBigUInt64LE(args[i]!, HOOK_CALL_HEADER_SIZE + i * 8);
-            }
-            const frame = await channel.request(
-              FrameType.CALLBACK_RES,
-              payload,
-            );
-            if (
-              frame.payload.length < 24 ||
-              frame.payload.readUInt8(0) !== HOOK_SUBTYPE.CALL_RESULT
-            ) {
-              throw new Error(
-                `Unexpected PipeCallAccessor response (${frame.payload.length} bytes)`,
-              );
-            }
-            return frame.payload.readBigUInt64LE(16);
-          }),
-      };
     } catch (err) {
       if (connTimer) clearTimeout(connTimer);
       await this.cleanupTransport();
@@ -354,13 +360,11 @@ export class PipeCallAccessor
   }
 
   /**
-   * Sends `RESUME (0x00)` to exit the target pipe call loop and releases loop
-   * resources without deinitializing the underlying backend. No-op when `launchMode: 'none'`.
+   * Stops the NamedPipe server and releases loop resources. In `'direct'` /
+   * `'create-thread'` modes, sends `RESUME (0x00)` first so the target loop exits.
    */
   public async closeLoop(): Promise<void> {
-    if (this.launchMode === 'none') return;
-
-    if (this.channel && !this.channel.isClosed) {
+    if (this.launchMode !== 'none' && this.channel && !this.channel.isClosed) {
       const payload = Buffer.alloc(HOOK_RESUME_SIZE);
       payload.writeUInt8(HOOK_ACTION.RESUME, 0);
       payload.writeBigUInt64LE(0n, 8);
@@ -405,8 +409,8 @@ export class PipeCallAccessor
     ) {
       await this.init();
     }
-    const transport = this.activeTransport;
-    if (!transport) {
+    const channel = this.channel;
+    if (!channel || channel.isClosed) {
       throw new Error('PipeCallAccessor is not connected');
     }
 
@@ -420,7 +424,30 @@ export class PipeCallAccessor
         `PipeCallAccessor supports at most ${this.maxArgs} args, got ${vals.length}`,
       );
     }
-    return await transport.call(addr, vals);
+
+    const payload = Buffer.alloc(HOOK_CALL_HEADER_SIZE + vals.length * 8);
+    payload.writeUInt8(HOOK_ACTION.CALL, 0);
+    payload.writeUInt32LE(vals.length, 4);
+    payload.writeBigUInt64LE(addr, 8);
+    for (let i = 0; i < vals.length; i++) {
+      payload.writeBigUInt64LE(vals[i]!, HOOK_CALL_HEADER_SIZE + i * 8);
+    }
+
+    return await this.enqueue(async () => {
+      if (this.launchMode === 'none') {
+        return await this.sendAction(payload, 0);
+      }
+      const frame = await channel.request(FrameType.CALLBACK_RES, payload);
+      if (
+        frame.payload.length < 24 ||
+        frame.payload.readUInt8(0) !== HOOK_SUBTYPE.CALL_RESULT
+      ) {
+        throw new Error(
+          `Unexpected PipeCallAccessor response (${frame.payload.length} bytes)`,
+        );
+      }
+      return frame.payload.readBigUInt64LE(16);
+    });
   }
 
   public override async call(
@@ -431,6 +458,54 @@ export class PipeCallAccessor
     return convertReturnValue(raw, func.returns);
   }
 
+  private attachSocket(socket: net.Socket): void {
+    if (this.channel) {
+      this.channel.close();
+    }
+    const transport = netSocketToTransport(socket);
+    const channel = new FrameChannel(transport, { timeoutMs: this.timeoutMs });
+    this.channel = channel;
+
+    channel.onFrame((frame) => {
+      if (
+        frame.type === FrameType.CALLBACK_REQ &&
+        frame.payload.length >= 24 &&
+        this.pendingResult
+      ) {
+        const subType = frame.payload.readUInt8(0);
+        if (
+          subType === HOOK_SUBTYPE.ORIG_RESULT ||
+          subType === HOOK_SUBTYPE.CALL_RESULT
+        ) {
+          const pending = this.pendingResult;
+          this.pendingResult = undefined;
+          pending.resolve(frame.payload.readBigUInt64LE(16));
+          return;
+        }
+      }
+      for (const listener of this.frameListeners) {
+        listener(frame);
+      }
+    });
+
+    transport.onClose(() => {
+      if (this.channel === channel) {
+        this.channel = undefined;
+      }
+      this.rejectPending(new Error('Hook pipe disconnected'));
+      for (const listener of this.disconnectListeners) {
+        listener();
+      }
+    });
+  }
+
+  private rejectPending(err: Error): void {
+    if (!this.pendingResult) return;
+    const pending = this.pendingResult;
+    this.pendingResult = undefined;
+    pending.reject(err);
+  }
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.requestQueue.then(fn, fn);
     this.requestQueue = next.catch(() => {});
@@ -438,9 +513,7 @@ export class PipeCallAccessor
   }
 
   private async cleanupTransport(): Promise<void> {
-    if (this.launchMode !== 'none') {
-      this.activeTransport = undefined;
-    }
+    this.rejectPending(new Error('PipeCallAccessor closed'));
     if (this.channel) {
       this.channel.close();
       this.channel = undefined;

@@ -14,23 +14,12 @@ import {
 } from './middleware/index.js';
 import {
   PipeCallAccessor,
-  type PipeCallTransport,
+  type PipeCallAccessorOptions,
 } from './pipe-call-accessor.js';
 
 /**
- * Full, `nthread`-free {@link HostAccessor} whose base call mechanism is a
- * {@link PipeCallAccessor} with `launchMode: 'none'` (attaching to a target
- * thread already waiting inside a NamedPipe command loop, e.g. during a `jshook` hit).
- *
- * Builds the same indirect middleware pipeline as
- * {@link IndirectNThreadHostAccessor} — minus `nthread` and temp-file transfer
- * layers (RPM/WPM backend handles memory directly without hijack):
- * `IndirectCallRedirectorAccessor` → `MachineCodePoolMiddleware` →
- * `MemsetWriteAccessor` → `MemcmpReadAccessor` → `ScannerMiddleware` →
- * `MarshallingCallableAccessor`.
- *
- * All layers initialize lazily on first use, so pure pass-through JS hooks pay
- * zero `onInit()` overhead.
+ * Full, `nthread`-free {@link HostAccessor} backed directly by a
+ * {@link PipeCallAccessor} (single owner of the NamedPipe server and framing).
  */
 export class IndirectPipeCallHostAccessor extends HostAccessor {
   public readonly pipeCall: PipeCallAccessor;
@@ -38,7 +27,7 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
 
   constructor(
     pidOrBackend: number | IMemoryAccessor,
-    transport: PipeCallTransport,
+    options: PipeCallAccessorOptions = {},
   ) {
     const pid =
       typeof pidOrBackend === 'number' ? pidOrBackend : pidOrBackend.processId;
@@ -46,11 +35,7 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
 
     const bootstrap = new BootstrapHostAccessor(pid, this);
     this.bootstrapRoot = bootstrap;
-    const pipeCall = new PipeCallAccessor(
-      pidOrBackend,
-      { launchMode: 'none', transport },
-      bootstrap,
-    );
+    const pipeCall = new PipeCallAccessor(pidOrBackend, options, bootstrap);
     bootstrap.backend = pipeCall as unknown as ICallableMemoryAccessor;
 
     const redirector = new IndirectCallRedirectorAccessor(
@@ -86,6 +71,11 @@ export class IndirectPipeCallHostAccessor extends HostAccessor {
     } finally {
       try {
         await this.bootstrapRoot.deinit();
+      } catch {
+        // ignore teardown errors if target thread already exited
+      }
+      try {
+        await this.pipeCall.deinit();
       } catch {
         // ignore teardown errors if target thread already exited
       }

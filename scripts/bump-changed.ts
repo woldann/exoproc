@@ -91,10 +91,12 @@ const TEST_DIR_TO_PACKAGE: Record<string, string> = {
   asm: 'exoproc-asm',
   capstone: 'bun-capstone',
   exoproc: 'exoproc',
+  hooks: 'exoproc-hooks',
   minhook: 'bun-minhook',
   nshm: 'bun-nshm',
   nthread: 'bun-nthread',
   'plugin-sdk': 'exoproc-plugin-sdk',
+  thunks: 'exoproc-thunks',
   utils: 'exoproc-utils',
   winapi: 'bun-winapi',
   xffi: 'bun-xffi',
@@ -209,7 +211,6 @@ export async function main() {
     if (
       file.startsWith('.git') ||
       file.includes('/dist/') ||
-      file.startsWith('.changeset/') ||
       base === 'package.json' ||
       base === 'package-lock.json' ||
       base === 'bun.lock' ||
